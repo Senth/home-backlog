@@ -200,7 +200,9 @@ describe("CardMenu", () => {
 		await fireEvent.press(screen.getByLabelText("board.actions"), {
 			stopPropagation: jest.fn(),
 		});
-		expect(screen.getByText("board.select")).toBeEnabled();
+		expect(
+			screen.getByRole("menuitem", { name: "board.select" }),
+		).toBeEnabled();
 		await fireEvent.press(screen.getByText("board.moveTo"));
 		await fireEvent.press(screen.getByText("status.done"));
 		expect(moveNode).toHaveBeenCalledWith(
@@ -263,11 +265,17 @@ describe("CardMenu", () => {
 		await fireEvent.press(screen.getByLabelText("board.actions"), {
 			stopPropagation: jest.fn(),
 		});
-		expect(screen.getByText("board.moveUnder")).toBeEnabled();
-		expect(screen.getByText("board.delete")).toBeEnabled();
+		expect(
+			screen.getByRole("menuitem", { name: "board.moveUnder" }),
+		).toBeEnabled();
+		expect(
+			screen.getByRole("menuitem", { name: "board.delete" }),
+		).toBeEnabled();
 		expect(screen.queryByText("board.offlineHint")).toBeNull();
 		await fireEvent.press(screen.getByText("board.waitingOn"));
-		expect(screen.getByText("board.waitingSearch")).toBeDisabled();
+		expect(
+			screen.getByRole("menuitem", { name: "board.waitingSearch" }),
+		).toBeDisabled();
 		expect(screen.getByText("board.offlineHint")).toBeTruthy();
 	});
 
