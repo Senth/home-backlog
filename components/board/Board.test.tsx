@@ -588,7 +588,9 @@ describe("Board", () => {
 			if (viewport === 390)
 				expect(screen.queryByText(/board\.addTo:/)).toBeNull();
 			if (viewport === 1440)
-				expect(screen.getByText("board.moveTo")).toBeDisabled();
+				expect(
+					screen.getByRole("button", { name: "board.moveTo" }),
+				).toBeDisabled();
 			else expect(screen.queryByText(/board\.moveCardsTo(?::|$)/)).toBeNull();
 			await fireEvent.press(screen.getByText("Fix the gutter"));
 			expect(
