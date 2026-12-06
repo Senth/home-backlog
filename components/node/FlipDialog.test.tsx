@@ -176,7 +176,9 @@ async function confirmPrivate() {
 
 it("offline confirmation queues a flip, keeps current chip selected and shows waiting line without progress", async () => {
 	const view = await render(<Surface />);
-	expect(screen.getByText("detail.visibilityPrivate")).toBeEnabled();
+	expect(
+		screen.getByRole("button", { name: "detail.visibilityPrivate" }),
+	).toBeEnabled();
 	expect(screen.queryByText("board.offlineHint")).toBeNull();
 	await confirmPrivate();
 	expect(mockSubmit).toHaveBeenCalledWith(

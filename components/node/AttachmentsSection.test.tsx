@@ -217,8 +217,12 @@ describe("AttachmentsSection", () => {
 		mockCoarse = true;
 		mockOnline = false;
 		await renderSection(aNode([]));
-		expect(screen.getByText("detail.attachmentsAddPhotos")).toBeDisabled();
-		expect(screen.getByText("detail.attachmentsAddFiles")).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "detail.attachmentsAddPhotos" }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "detail.attachmentsAddFiles" }),
+		).toBeDisabled();
 		expect(screen.getByText("detail.attachmentsOffline")).toBeOnTheScreen();
 		expect(screen.queryByText(/detail.attachmentsLimits/)).toBeNull();
 	});
@@ -240,8 +244,12 @@ describe("AttachmentsSection", () => {
 			mockDroppedFiles([pickedFile("photo.jpg")]);
 		});
 		expect(readHomeAttachmentBytes).toHaveBeenCalledWith("home");
-		expect(screen.getByText("detail.attachmentsAddPhotos")).toBeEnabled();
-		expect(screen.getByText("detail.attachmentsAddFiles")).toBeEnabled();
+		expect(
+			screen.getByRole("button", { name: "detail.attachmentsAddPhotos" }),
+		).toBeEnabled();
+		expect(
+			screen.getByRole("button", { name: "detail.attachmentsAddFiles" }),
+		).toBeEnabled();
 		expect(
 			screen.getByText('detail.attachmentsBatchCount:{"done":0,"total":1}'),
 		).toBeOnTheScreen();
