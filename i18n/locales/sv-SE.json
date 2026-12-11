@@ -354,7 +354,7 @@
 		"private": "Privat",
 		"assignedTo_one": "{{names}} gör det här",
 		"assignedTo_other": "{{names}} gör det här",
-		"boardActions": "Tavlans åtgärder",
+		"edit": "Redigera",
 		"showEveryone": "Visa projekt som är dolda på min tavla",
 		"filterEmpty": "Inga kort här matchar ditt filter.",
 		"clearFilters": "Rensa filtret",

@@ -4,6 +4,7 @@ import {
 	cardSelector,
 	columnSelector,
 	gotoAndSettle,
+	openBoardFilter,
 	ROUTES,
 	type Route,
 	stripDevToast,
@@ -1572,7 +1573,11 @@ test("32: the board's filter pills center glyph, word and ✕ on one line", asyn
 
 	await gotoAndSettle(page, BOARD);
 
-	await page.getByRole("button", { name: strings.board.filter.title }).click();
+	const filterOpener = await openBoardFilter(page, strings);
+	await expect(page.getByTestId("board-filter-sheet")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(filterOpener).toBeFocused();
+	await openBoardFilter(page, strings);
 	await page
 		.getByRole("button", { name: new RegExp(strings.board.filter.labels) })
 		.click();
@@ -1719,7 +1724,7 @@ test("33: at 320px the filter sheet's reach segments fit, and at 1280px they spl
 	} = strings.board.filter;
 
 	await gotoAndSettle(page, BOARD);
-	await page.getByRole("button", { name: strings.board.filter.title }).click();
+	const filterOpener = await openBoardFilter(page, strings);
 	const sheet = page.getByTestId("board-filter-sheet");
 	const segment = (name: string) =>
 		sheet.getByRole("button", { name, exact: true });
@@ -1766,4 +1771,59 @@ test("33: at 320px the filter sheet's reach segments fit, and at 1280px they spl
 	await segment(thisBoard).click();
 	await expect(sheet.getByText(thisBoardDescription)).toBeVisible();
 	await page.keyboard.press("Escape");
+	await expect(filterOpener).toBeFocused();
+});
+
+test("34: project app bar actions stay on one row as room changes", async ({
+	page,
+}, testInfo) => {
+	test.skip(
+		page.viewportSize()?.width !== VIEWPORTS.phone.width,
+		"Both locale checks resize the phone viewport",
+	);
+	const strings = testInfo.project.name.startsWith("sv-SE") ? svSE : enUS;
+	const { edit, selectCards } = strings.board;
+	const filter = strings.board.filter.title;
+	const overflow = strings.common.moreActions;
+	const header = page.getByTestId("app-header").filter({ visible: true });
+	const actions = () =>
+		header.getByRole("button").evaluateAll(
+			(buttons, names) =>
+				buttons.flatMap((button) => {
+					const name = button.getAttribute("aria-label");
+					if (name === null || !names.includes(name)) return [];
+					const { top, height } = button.getBoundingClientRect();
+					return [{ name, center: top + height / 2 }];
+				}),
+			[filter, edit, selectCards, overflow],
+		);
+	const widths = [320, 340, 390, 412, 480, 1280];
+	const checkActions = async (expected: string[][]) => {
+		for (const [index, width] of widths.entries()) {
+			await page.setViewportSize({ ...VIEWPORTS.phone, width });
+			await expect
+				.poll(async () => (await actions()).map(({ name }) => name), {
+					message: `app bar actions at ${width}px`,
+				})
+				.toEqual(expected[index]);
+			const centers = (await actions()).map(({ center }) => center);
+			expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+		}
+	};
+
+	await gotoAndSettle(page, BOARD);
+	const root = [filter, selectCards];
+	await checkActions([root, root, [overflow], root, root, root]);
+	await page.getByText(SEEDED_PROJECT).first().click();
+	await page.waitForURL(/\/projects\/[^/]+$/);
+	await expect(header.getByRole("heading")).toHaveText(SEEDED_PROJECT);
+	const nested = [filter, edit, selectCards];
+	await checkActions([
+		nested,
+		nested,
+		[overflow],
+		[filter, overflow],
+		nested,
+		nested,
+	]);
 });

@@ -354,7 +354,7 @@
 		"private": "Private",
 		"assignedTo_one": "{{names}} is doing this",
 		"assignedTo_other": "{{names}} are doing this",
-		"boardActions": "Board actions",
+		"edit": "Edit",
 		"showEveryone": "Show projects hidden from my board",
 		"filterEmpty": "No cards here match your filter.",
 		"clearFilters": "Clear filters",

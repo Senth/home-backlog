@@ -44,15 +44,13 @@ import {
 	type ViewInstance,
 } from "react-native";
 import { DragArea } from "@/components/board/DragArea";
-import {
-	SelectCardsAction,
-	SelectionBar,
-} from "@/components/board/SelectionBar";
+import { SelectionBar } from "@/components/board/SelectionBar";
 import {
 	boardKey,
 	cardKey,
 	columnKey,
 } from "@/components/board/use-board-drag";
+import { AppHeader } from "@/components/ui/AppHeader";
 import { createNode, moveNodes } from "@/data/nodes";
 import { useCardSelection } from "@/hooks/use-card-selection";
 import { requestProjectFinish } from "@/hooks/use-finish-param";
@@ -253,9 +251,19 @@ function SelectionBoard({ current }: { current: TestBoardProps }) {
 		<>
 			{selection.selecting ? (
 				<SelectionBar selection={selection} />
-			) : (
-				<SelectCardsAction onPress={selection.start} />
-			)}
+			) : current.reach !== "subtree" ? (
+				<AppHeader
+					title=""
+					actions={[
+						{
+							key: "select",
+							icon: "checkbox-multiple-marked-outline",
+							label: "board.selectCards",
+							onPress: selection.start,
+						},
+					]}
+				/>
+			) : null}
 			<Board
 				homeId="home-1"
 				parent={current.parent ?? null}

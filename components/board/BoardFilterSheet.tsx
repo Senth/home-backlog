@@ -8,7 +8,6 @@ import {
 	type ViewInstance,
 } from "react-native";
 import {
-	Appbar,
 	Button,
 	Chip,
 	Divider,
@@ -49,7 +48,6 @@ import {
 	size,
 	space,
 	touchTarget,
-	touchTargetStyle,
 } from "@/theme/tokens";
 
 const reachSegmentStyle = Platform.select({
@@ -326,7 +324,7 @@ export function BoardFilterSheet({
 						</Text>
 					</View>
 
-					{/* The participant preference, moved here from `BoardMenu` (D8):
+					{/* The participant preference (D8):
 					    a switch, because it hides projects by default rather than
 					    holding cards back for a reason the pills could name. */}
 					<Row
@@ -430,29 +428,5 @@ export function BoardFilterSheet({
 				/>
 			)}
 		</>
-	);
-}
-
-interface BoardFilterActionProps {
-	onPress: () => void;
-	/** Shared with the sheet, so dismissal hands focus back to the funnel. */
-	anchorRef: RefObject<ViewInstance | null>;
-}
-
-export function BoardFilterAction({
-	onPress,
-	anchorRef,
-}: BoardFilterActionProps) {
-	const { t } = useTranslation();
-
-	return (
-		<View ref={anchorRef}>
-			<Appbar.Action
-				style={touchTargetStyle}
-				icon="filter-variant"
-				accessibilityLabel={t("board.filter.title")}
-				onPress={onPress}
-			/>
-		</View>
 	);
 }

@@ -334,8 +334,8 @@ function translate(source: unknown, key: string): unknown {
  * the whole open if the item never shows up.
  *
  * Discovered by #102's phase-6 pass, the first e2e claims ever to click into
- * `CardMenu`, `BoardMenu` or the details app-bar menu: Paper's `Menu` has a
- * race under a Playwright-synthetic click; on some fraction of opens it
+ * `CardMenu` or the app-bar menus: Paper's `Menu` has a race under a
+ * Playwright-synthetic click; on some fraction of opens it
  * closes again before the item locator resolves, the same click that opened
  * it apparently read as the "close on outside click" that dismisses it.
  * A real tap, spread across a touchstart and a touchend with a person's
@@ -380,4 +380,26 @@ export async function clickMenuItem(
 			if (attempt === attempts) throw reason;
 		}
 	}
+}
+
+export async function openBoardFilter(
+	page: Page,
+	strings: typeof enUS,
+): Promise<Locator> {
+	const header = page.getByTestId("app-header").filter({ visible: true });
+	const filter = header.getByRole("button", {
+		name: strings.board.filter.title,
+		exact: true,
+	});
+	const overflow = header.getByRole("button", {
+		name: strings.common.moreActions,
+		exact: true,
+	});
+	await filter.or(overflow).first().waitFor();
+	if (await filter.isVisible()) {
+		await filter.click();
+		return filter;
+	}
+	await clickMenuItem(page, overflow, strings.board.filter.title);
+	return overflow;
 }

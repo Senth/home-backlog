@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Dimensions } from "react-native";
 import { Provider } from "react-native-paper";
 import NodeBoard from "@/app/(app)/(tabs)/projects/[nodeId]/index";
-import { boardHref } from "@/components/board/board-href";
+import { boardHref, detailsHref } from "@/components/board/board-href";
 import { PaperIcon } from "@/components/ui/PaperIcon";
 import { requestProjectFinish } from "@/hooks/use-finish-param";
 import type { BoardReach } from "@/models/board-filter";
@@ -10,6 +10,8 @@ import type { Node, Status } from "@/models/node";
 import { lightTheme } from "@/theme";
 
 const mockDismissTo = jest.fn();
+const mockPush = jest.fn();
+const mockSetParams = jest.fn();
 const mockSelection = {
 	selecting: false,
 	start: jest.fn(),
@@ -31,6 +33,12 @@ jest.mock("expo-router", () => ({
 	router: {
 		get dismissTo() {
 			return mockDismissTo;
+		},
+		get push() {
+			return mockPush;
+		},
+		get setParams() {
+			return mockSetParams;
 		},
 	},
 	useLocalSearchParams: () => ({ nodeId: "project" }),
@@ -55,17 +63,12 @@ jest.mock("@/components/board/Board", () => ({
 	Board: () => null,
 }));
 jest.mock("@/components/board/BoardFilterSheet", () => ({
-	BoardFilterAction: () => null,
 	BoardFilterSheet: () => null,
-}));
-jest.mock("@/components/board/BoardMenu", () => ({
-	BoardMenu: () => null,
 }));
 jest.mock("@/components/board/Breadcrumbs", () => ({
 	Breadcrumbs: () => null,
 }));
 jest.mock("@/components/board/SelectionBar", () => ({
-	SelectCardsAction: () => null,
 	SelectionBar: () => null,
 }));
 jest.mock("@/components/ui/BackAction", () => ({
@@ -199,6 +202,20 @@ it("shows phone offer below the home subtitle", async () => {
 	).toBeOnTheScreen();
 });
 
+it("opens the details screen from Edit on phone", async () => {
+	await renderBoard(480);
+
+	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
+	expect(mockPush).toHaveBeenCalledWith(detailsHref("project"));
+});
+
+it("opens details beside the project from Edit on desktop", async () => {
+	await renderBoard(1280);
+
+	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
+	expect(mockSetParams).toHaveBeenCalledWith({ card: "project" });
+});
+
 it("offers to finish when subtree reach hides the only completed step", async () => {
 	mockReach = "subtree";
 	mockDirectNodes = mockNodes;
@@ -208,6 +225,9 @@ it("offers to finish when subtree reach hides the only completed step", async ()
 	expect(
 		screen.getByRole("button", { name: "Move to Done" }),
 	).toBeOnTheScreen();
+	expect(
+		screen.queryByRole("button", { name: "board.selectCards" }),
+	).toBeNull();
 });
 
 it.each([
