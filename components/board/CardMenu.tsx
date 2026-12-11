@@ -2,7 +2,6 @@ import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewInstance } from "react-native";
 import { IconButton, Menu, Text } from "react-native-paper";
-import { TitleDialog } from "@/components/board/TitleDialog";
 import { LabelPicker } from "@/components/label/LabelPicker";
 import { BlockerSearchDialog } from "@/components/node/BlockerSearchDialog";
 import { ConfirmDialog } from "@/components/ui/AppDialog";
@@ -94,7 +93,7 @@ type Destination = Node | null | "up";
  * measures the menu once and never again, so a page is scrolled by this
  * component and not by `Menu` — see `rootPageHeight`.
  *
- * **Offline.** Move, position and rename queue optimistically, which is what a
+ * **Offline.** Move and position queue optimistically, which is what a
  * board in a shed needs.
  */
 export function CardMenu({
@@ -117,7 +116,6 @@ export function CardMenu({
 	const { activeHome } = useHome();
 	const [open, setOpen] = useState(false);
 	const [page, setPage] = useState<Page>("root");
-	const [renaming, setRenaming] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [searching, setSearching] = useState(false);
 	const [labelling, setLabelling] = useState(false);
@@ -313,13 +311,6 @@ export function CardMenu({
 		}
 	};
 
-	const rename = (title: string) => {
-		updateNode(homeId, node.id, { title }).catch((reason) => {
-			console.error("Could not rename the card:", reason);
-			onNotice({ text: t("error.saveFailed") });
-		});
-	};
-
 	/**
 	 * Pick or unpick a blocker. An ordinary `updateNode` write, which queues
 	 * offline like every other field write — same-board picks work in a shed,
@@ -414,8 +405,8 @@ export function CardMenu({
 							}
 						>
 							<Menu.Item
-								leadingIcon="information-outline"
-								title={t("board.details")}
+								leadingIcon="pencil-outline"
+								title={t("board.edit")}
 								onPress={() => {
 									close();
 									onDetails();
@@ -472,14 +463,6 @@ export function CardMenu({
 								onPress={() => {
 									close();
 									setLabelling(true);
-								}}
-							/>
-							<Menu.Item
-								leadingIcon="pencil-outline"
-								title={t("board.rename")}
-								onPress={() => {
-									close();
-									setRenaming(true);
 								}}
 							/>
 							<Menu.Item
@@ -617,22 +600,9 @@ export function CardMenu({
 			{/* Mounted only while open. Each dialog carries a `Portal`, which
 			    registers with the portal host even when the modal inside it renders
 			    nothing — and a Done column grows without bound until #64, so an
-			    always-mounted pair would cost two portal entries and two focus-trap
-			    subscriptions per card, re-rendered on every portal update. Paper's
+			    always-mounted dialog would cost a portal entry and a focus-trap
+			    subscription per card, re-rendered on every portal update. Paper's
 			    own `Menu` does the same thing. */}
-			{renaming ? (
-				<TitleDialog
-					visible
-					onDismiss={() => setRenaming(false)}
-					heading={t("board.renameTitle")}
-					confirmLabel={t("board.rename")}
-					initialTitle={node.title}
-					onSubmit={rename}
-					testID={`rename-card-${node.id}`}
-					returnFocusTo={anchor}
-				/>
-			) : null}
-
 			{deleting ? (
 				<ConfirmDialog
 					visible

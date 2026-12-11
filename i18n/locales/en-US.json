@@ -341,7 +341,6 @@
 		"deleteTitle": "Delete this card?",
 		"deleteBody": "The card and everything under it is deleted. This cannot be undone.",
 		"offlineHint": "Needs a connection",
-		"details": "Details…",
 		"steps": "{{done}}/{{total}}",
 		"attachedCount_one": "1 attached",
 		"attachedCount_other": "{{count}} attached",

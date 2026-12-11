@@ -341,7 +341,6 @@
 		"deleteTitle": "Ta bort kortet?",
 		"deleteBody": "Kortet och allt som ligger under det tas bort. Det går inte att ångra.",
 		"offlineHint": "Kräver anslutning",
-		"details": "Detaljer…",
 		"steps": "{{done}}/{{total}}",
 		"attachedCount_one": "1 bifogad",
 		"attachedCount_other": "{{count}} bifogade",

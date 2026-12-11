@@ -366,7 +366,7 @@ describe("Board", () => {
 		},
 	);
 
-	it("opens project details from its menu, switches cards, closes, and clears details before drilling in", async () => {
+	it("edits a project from its card menu, switches cards, closes, and clears details before drilling in", async () => {
 		mockSearchParams = { card: "other-card" };
 		const project = { ...node("backlog"), childCount: 1 };
 		await renderBoard({ loading: false, viewport: 1920, nodes: [project] });
@@ -375,7 +375,7 @@ describe("Board", () => {
 		await fireEvent.press(screen.getAllByLabelText("board.actions")[0], {
 			stopPropagation: jest.fn(),
 		});
-		await fireEvent.press(screen.getByText("board.details"));
+		await fireEvent.press(screen.getByText("board.edit"));
 		expect(mockSetParams).toHaveBeenLastCalledWith({ card: project.id });
 		await act(() => pane().onOpenNode("third-card"));
 		expect(mockSetParams).toHaveBeenLastCalledWith({ card: "third-card" });
