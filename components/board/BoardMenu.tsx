@@ -8,22 +8,14 @@ import { TitleDialog } from "@/components/board/TitleDialog";
 import { AppMenu } from "@/components/ui/AppMenu";
 import { updateNode } from "@/data/nodes";
 import { useTabTrap } from "@/hooks/use-modal-focus";
-import { hasDetails, type Node } from "@/models/node";
-import { useAppTheme } from "@/theme";
-import {
-	compactBreakpoint,
-	radius,
-	size,
-	space,
-	touchTargetStyle,
-} from "@/theme/tokens";
+import type { Node } from "@/models/node";
+import { compactBreakpoint, touchTargetStyle } from "@/theme/tokens";
 
 interface BoardMenuProps {
 	homeId: string | null;
 	/** The card this board belongs to, or null on the root board. */
 	node: Node | null;
 	onFilter?: () => void;
-	filterSet?: boolean;
 	anchorRef?: RefObject<ViewInstance | null>;
 }
 
@@ -41,13 +33,11 @@ export function BoardMenu({
 	homeId,
 	node,
 	onFilter,
-	filterSet = false,
 	anchorRef,
 }: BoardMenuProps) {
 	const { t } = useTranslation();
 	const router = useRouter();
 	const { width } = useWindowDimensions();
-	const theme = useAppTheme();
 	const [open, setOpen] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const ownAnchor = useRef<ViewInstance | null>(null);
@@ -88,26 +78,6 @@ export function BoardMenu({
 							accessibilityLabel={t("board.boardActions")}
 							onPress={() => setOpen(true)}
 						/>
-						{/* The mark that used to sit on the info action, which now lives
-						    in this menu: it says there is something behind the dots,
-						    which makes opening them a decision rather than a lottery. */}
-						{(node !== null && hasDetails(node)) || filterSet ? (
-							<View
-								testID="board-menu-mark"
-								style={{
-									// The style prop, not `pointerEvents`: React Native Web
-									// deprecated the prop and warns on every render.
-									pointerEvents: "none",
-									position: "absolute",
-									top: space.sm,
-									right: space.sm,
-									width: size.dot,
-									height: size.dot,
-									borderRadius: radius.full,
-									backgroundColor: theme.colors.primary,
-								}}
-							/>
-						) : null}
 					</View>
 				}
 			>

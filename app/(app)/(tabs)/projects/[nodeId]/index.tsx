@@ -95,9 +95,6 @@ export default function NodeBoard() {
 	const { locations } = useLocations(homeId);
 	const [filterOpen, setFilterOpen] = useState(false);
 	const filterAnchor = useRef<ViewInstance>(null);
-	const filterSet =
-		filter !== null &&
-		(filter.conditions.length > 0 || filter.reach === "subtree");
 
 	// The labels every card on this board inherits (#100): the board node's own
 	// chain, already held — the board node itself by `useNode`, everything above
@@ -300,7 +297,6 @@ export default function NodeBoard() {
 						) : null}
 						{showFilterAction && !dense ? (
 							<BoardFilterAction
-								set={filterSet}
 								onPress={() => setFilterOpen(true)}
 								anchorRef={filterAnchor}
 							/>
@@ -314,7 +310,6 @@ export default function NodeBoard() {
 										? () => setFilterOpen(true)
 										: undefined
 								}
-								filterSet={showFilterAction && dense && filterSet}
 								anchorRef={dense ? filterAnchor : undefined}
 							/>
 						) : null}

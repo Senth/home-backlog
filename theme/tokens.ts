@@ -109,11 +109,6 @@ export const size = {
 	boardColumnMin: 300,
 	boardColumnMax: 400,
 	/**
-	 * The mark on an app-bar action that has something behind it. Small enough to
-	 * read as a mark rather than a badge, large enough to survive a dark theme.
-	 */
-	dot: 8,
-	/**
 	 * One dot in the card's left gutter (#100) — the priority glyph's dot and a
 	 * label dot are the same size, so a gutter mixing both reads as one column of
 	 * marks. The glyph inside it is `icon.sm`.

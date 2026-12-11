@@ -52,19 +52,8 @@ describe("BoardMenu", () => {
 		expect(onFilter).toHaveBeenCalledTimes(1);
 	});
 
-	it("marks an active filter even when the project has no details", async () => {
-		await renderMenu({ filterSet: true, onFilter: jest.fn() });
-		expect(screen.getByTestId("board-menu-mark")).toBeOnTheScreen();
-	});
-
-	it("keeps the details mark without a Filter route", async () => {
-		await renderMenu({ node: { ...node, notes: "Details" } });
-		expect(screen.getByTestId("board-menu-mark")).toBeOnTheScreen();
-	});
-
-	it("has no Filter item or mark when neither is needed", async () => {
+	it("has no Filter item when no route is provided", async () => {
 		await renderMenu();
-		expect(screen.queryByTestId("board-menu-mark")).toBeNull();
 		await fireEvent.press(screen.getByLabelText("board.boardActions"));
 		expect(screen.queryByText("board.filter.title")).toBeNull();
 		expect(screen.getByText("detail.title")).toBeOnTheScreen();

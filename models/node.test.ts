@@ -16,7 +16,6 @@ import {
 	effectiveParticipants,
 	finishMove,
 	flipPlan,
-	hasDetails,
 	hasSteps,
 	hiddenByParticipants,
 	inheritedLocation,
@@ -426,30 +425,6 @@ describe("finishMove", () => {
 
 	it("does not move a node already in Done", () => {
 		expect(finishMove([], node({ status: "done" }))).toBeNull();
-	});
-});
-
-describe("hasDetails", () => {
-	it("is false for a card nobody has filled anything in on", () => {
-		expect(hasDetails(node())).toBe(false);
-		expect(hasDetails(node({ notes: "" }))).toBe(false);
-	});
-
-	it.each([
-		["a due date", { dueDate: "2026-09-30" }],
-		["a priority", { priority: "high" as const }],
-		["an effort", { effort: "evening" as const }],
-		["a note", { notes: "Ladder is in the shed" }],
-	])("is true for a card with %s", (_label, overrides) => {
-		expect(hasDetails(node(overrides))).toBe(true);
-	});
-
-	/**
-	 * Steps are deliberately not counted. They have a chevron of their own, and
-	 * the mark exists for the four fields that have no other way of being seen.
-	 */
-	it("does not count steps", () => {
-		expect(hasDetails(node({ childCount: 3, doneCount: 1 }))).toBe(false);
 	});
 });
 

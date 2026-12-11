@@ -154,10 +154,6 @@ export default function Projects() {
 						) : null}
 						{showFilterAction ? (
 							<BoardFilterAction
-								set={
-									filter !== null &&
-									(filter.conditions.length > 0 || filter.reach === "subtree")
-								}
 								onPress={() => setFilterOpen(true)}
 								anchorRef={filterAnchor}
 							/>
