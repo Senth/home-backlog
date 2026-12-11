@@ -216,6 +216,8 @@ export const border = {
  */
 export const touchTarget = 48;
 
+export const appBarActionPitch = touchTarget + 2 * 6;
+
 /**
  * The minimum tappable box, as a style prop.
  *
@@ -342,6 +344,7 @@ export const detailsSplitMin = 720;
  * compact bar.
  */
 export const appBarStackBreakpoint = 360;
+export const appBarTitleMin = 160;
 
 /**
  * Width below which comfortable padding costs more than it is worth, and the
