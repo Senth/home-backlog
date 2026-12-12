@@ -4,6 +4,8 @@ import {
 	type RefObject,
 	useCallback,
 	useId,
+	useLayoutEffect,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -185,6 +187,28 @@ function AppHeaderControls({
 		roomBeforeTrailing -
 		(trailing ? Math.min(trailingWidth ?? trailingMin, trailingMax) : 0);
 	const visible = ready ? visibleAppBarActions(room, actions.length) : 0;
+	const overflowActions = ready ? actions.slice(visible) : [];
+	const canTransferFocus =
+		Platform.OS === "web" && typeof HTMLElement !== "undefined";
+	const overflowAnchor = useRef<ViewInstance>(null);
+	const detachedFocusedAction = useRef<string | null>(null);
+
+	useLayoutEffect(() => {
+		const key = detachedFocusedAction.current;
+		detachedFocusedAction.current = null;
+		if (
+			!canTransferFocus ||
+			key === null ||
+			!overflowActions.some((action) => action.key === key) ||
+			document.activeElement !== document.body
+		) {
+			return;
+		}
+		const anchor = overflowAnchor.current;
+		if (anchor instanceof HTMLElement) {
+			anchor.querySelector<HTMLElement>('[role="button"]')?.focus();
+		}
+	});
 
 	return (
 		<View
@@ -227,18 +251,35 @@ function AppHeaderControls({
 					{children}
 				</View>
 			)}
-			{actions.slice(0, visible).map((action) => (
-				<View key={action.key} ref={action.anchorRef}>
-					<Appbar.Action
-						icon={action.icon}
-						accessibilityLabel={action.label}
-						onPress={action.onPress}
-						style={touchTargetStyle}
-					/>
-				</View>
-			))}
-			{ready && visible < actions.length && (
-				<AppHeaderOverflow actions={actions.slice(visible)} />
+			{actions.slice(0, visible).map((action) => {
+				let anchor: HTMLElement | null = null;
+				return (
+					<View
+						key={action.key}
+						ref={(instance) => {
+							if (action.anchorRef) action.anchorRef.current = instance;
+							if (canTransferFocus) {
+								if (!instance && anchor?.contains(document.activeElement)) {
+									detachedFocusedAction.current = action.key;
+								}
+								anchor = instance instanceof HTMLElement ? instance : null;
+							}
+						}}
+					>
+						<Appbar.Action
+							icon={action.icon}
+							accessibilityLabel={action.label}
+							onPress={action.onPress}
+							style={touchTargetStyle}
+						/>
+					</View>
+				);
+			})}
+			{overflowActions.length > 0 && (
+				<AppHeaderOverflow
+					actions={overflowActions}
+					anchorRef={overflowAnchor}
+				/>
 			)}
 			{trailing && (
 				<View
@@ -258,8 +299,10 @@ function AppHeaderControls({
 
 function AppHeaderOverflow({
 	actions,
+	anchorRef: overflowAnchor,
 }: {
 	actions: readonly AppHeaderAction[];
+	anchorRef: RefObject<ViewInstance | null>;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -275,6 +318,7 @@ function AppHeaderOverflow({
 			anchor={
 				<View
 					ref={(instance) => {
+						overflowAnchor.current = instance;
 						for (const { anchorRef } of actions) {
 							if (anchorRef) anchorRef.current = instance;
 						}

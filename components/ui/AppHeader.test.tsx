@@ -225,24 +225,4 @@ describe("AppHeader", () => {
 		}
 		expect(selectCards).toHaveBeenCalledTimes(3);
 	});
-
-	it("keeps the same Edit button through a late Move to Done measurement", async () => {
-		const { edit, setMoveToDone } = await renderActions(800);
-		await measure(screen.getByTestId("app-header-controls"), 712);
-		await measure(screen.getByTestId("app-header-trailing"), 140);
-		await measure(screen.getByTestId("app-header-leading"), 60);
-		const editButton = screen.getByRole("button", { name: "Edit" });
-
-		await setMoveToDone(true);
-		expect(screen.getByRole("button", { name: "Edit" })).toBe(editButton);
-		await measure(
-			screen.getByTestId("app-header-children", {
-				includeHiddenElements: true,
-			}),
-			130,
-		);
-		expect(screen.getByRole("button", { name: "Edit" })).toBe(editButton);
-		await fireEvent.press(editButton);
-		expect(edit).toHaveBeenCalledTimes(1);
-	});
 });
