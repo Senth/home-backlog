@@ -24,6 +24,7 @@ import { useTabTrap } from "@/hooks/use-modal-focus";
 import { useAppTheme } from "@/theme";
 import {
 	compactBreakpoint,
+	flexRatio,
 	radius,
 	size,
 	space,
@@ -178,7 +179,7 @@ export function AccountMenu() {
 								<Text
 									variant="labelLarge"
 									numberOfLines={1}
-									style={{ flexShrink: 1 }}
+									style={{ flexShrink: flexRatio.standard }}
 								>
 									{name}
 								</Text>

@@ -149,6 +149,13 @@ export const aspectRatio = {
 	square: 1,
 } as const;
 
+export const flexRatio = {
+	none: 0,
+	standard: 1,
+} as const;
+
+export const opacity = { hidden: 0 } as const;
+
 /**
  * The look of a card while it is being dragged, and the room a drop needs.
  *

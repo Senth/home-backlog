@@ -11,7 +11,11 @@ import { lightTheme } from "@/theme";
 const viewportHeight = 844;
 const moreActions = enUS.common.moreActions;
 
-async function renderActions(width: number, withMoveToDone = false) {
+async function renderActions(
+	width: number,
+	withMoveToDone = false,
+	showActions = true,
+) {
 	Dimensions.set({
 		window: { width, height: viewportHeight, scale: 1, fontScale: 1 },
 	});
@@ -23,7 +27,17 @@ async function renderActions(width: number, withMoveToDone = false) {
 		lng: "en-US",
 		resources: { "en-US": { translation: enUS } },
 	});
-	const header = (withMoveToDone: boolean) => (
+	const actions = [
+		{ key: "filter", icon: "filter-variant", label: "Filter", onPress: filter },
+		{ key: "edit", icon: "pencil-outline", label: "Edit", onPress: edit },
+		{
+			key: "selectCards",
+			icon: "checkbox-multiple-marked-outline",
+			label: "Select cards",
+			onPress: selectCards,
+		},
+	];
+	const header = (withMoveToDone: boolean, showActions: boolean) => (
 		<I18nextProvider i18n={i18n}>
 			<Provider theme={lightTheme}>
 				<AppHeader
@@ -31,26 +45,7 @@ async function renderActions(width: number, withMoveToDone = false) {
 					leading={
 						<BackAction accessibilityLabel="Homes" onPress={jest.fn()} />
 					}
-					actions={[
-						{
-							key: "filter",
-							icon: "filter-variant",
-							label: "Filter",
-							onPress: filter,
-						},
-						{
-							key: "edit",
-							icon: "pencil-outline",
-							label: "Edit",
-							onPress: edit,
-						},
-						{
-							key: "selectCards",
-							icon: "checkbox-multiple-marked-outline",
-							label: "Select cards",
-							onPress: selectCards,
-						},
-					]}
+					actions={showActions ? actions : []}
 					trailing={<Button onPress={jest.fn()}>Account</Button>}
 				>
 					{withMoveToDone && <Button onPress={jest.fn()}>Move to Done</Button>}
@@ -58,12 +53,12 @@ async function renderActions(width: number, withMoveToDone = false) {
 			</Provider>
 		</I18nextProvider>
 	);
-	const rendered = await render(header(withMoveToDone));
+	const rendered = await render(header(withMoveToDone, showActions));
 	return {
 		filter,
 		edit,
 		selectCards,
-		setMoveToDone: (show: boolean) => rendered.rerender(header(show)),
+		setMoveToDone: (show: boolean) => rendered.rerender(header(show, true)),
 	};
 }
 
@@ -193,6 +188,18 @@ describe("AppHeader", () => {
 		expect(filter).toHaveBeenCalledTimes(1);
 	});
 
+	it("measures Move to Done before revealing the first actions", async () => {
+		const { setMoveToDone } = await renderActions(720, false, false);
+		await measure(screen.getByTestId("app-header-controls"), 632);
+		await measure(screen.getByTestId("app-header-trailing"), 140);
+		await measure(screen.getByTestId("app-header-leading"), 60);
+
+		await setMoveToDone(true);
+		expect(availableActions()).toEqual([]);
+		await measure(screen.getByTestId("app-header-children"), 130);
+		expect(availableActions()).toEqual(["Filter", moreActions]);
+	});
+
 	it("waits for Move to Done each time it mounts after the actions", async () => {
 		const { selectCards, setMoveToDone } = await renderActions(720);
 		await measure(screen.getByTestId("app-header-controls"), 632);
@@ -202,8 +209,14 @@ describe("AppHeader", () => {
 
 		for (const width of [130, 170]) {
 			await setMoveToDone(true);
-			expect(availableActions()).toEqual([]);
-			await measure(screen.getByTestId("app-header-children"), width);
+			expect(availableActions()).toEqual(["Filter", "Edit", "Select cards"]);
+			expect(screen.queryByRole("button", { name: "Move to Done" })).toBeNull();
+			await measure(
+				screen.getByTestId("app-header-children", {
+					includeHiddenElements: true,
+				}),
+				width,
+			);
 			await fireEvent.press(screen.getByRole("button", { name: moreActions }));
 			await fireEvent.press(
 				screen.getByRole("menuitem", { name: "Select cards" }),
@@ -211,5 +224,25 @@ describe("AppHeader", () => {
 			await setMoveToDone(false);
 		}
 		expect(selectCards).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps the same Edit button through a late Move to Done measurement", async () => {
+		const { edit, setMoveToDone } = await renderActions(800);
+		await measure(screen.getByTestId("app-header-controls"), 712);
+		await measure(screen.getByTestId("app-header-trailing"), 140);
+		await measure(screen.getByTestId("app-header-leading"), 60);
+		const editButton = screen.getByRole("button", { name: "Edit" });
+
+		await setMoveToDone(true);
+		expect(screen.getByRole("button", { name: "Edit" })).toBe(editButton);
+		await measure(
+			screen.getByTestId("app-header-children", {
+				includeHiddenElements: true,
+			}),
+			130,
+		);
+		expect(screen.getByRole("button", { name: "Edit" })).toBe(editButton);
+		await fireEvent.press(editButton);
+		expect(edit).toHaveBeenCalledTimes(1);
 	});
 });

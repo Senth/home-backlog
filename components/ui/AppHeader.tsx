@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
 	type LayoutChangeEvent,
+	Platform,
 	useWindowDimensions,
 	View,
 	type ViewInstance,
@@ -23,6 +24,8 @@ import {
 	appBarStackBreakpoint,
 	appBarTitleMin,
 	compactBreakpoint,
+	flexRatio,
+	opacity,
 	size,
 	space,
 	touchTarget,
@@ -65,7 +68,7 @@ export function AppHeader({
 	const titleContent = (
 		<Text
 			variant={variant}
-			style={{ color: theme.colors.onSurface, flexShrink: 1 }}
+			style={{ color: theme.colors.onSurface, flexShrink: flexRatio.standard }}
 			accessible
 			accessibilityRole="header"
 			testID="app-header-title"
@@ -83,7 +86,9 @@ export function AppHeader({
 				subtitle === undefined ? (
 					titleContent
 				) : (
-					<View style={{ flexShrink: 1, minWidth: space.none }}>
+					<View
+						style={{ flexShrink: flexRatio.standard, minWidth: space.none }}
+					>
 						{titleContent}
 						{subtitle}
 					</View>
@@ -100,7 +105,7 @@ export function AppHeader({
 				{
 					height: "auto",
 					minHeight: stacked ? size.appBarMedium : size.appBarSmall,
-					flexShrink: 0,
+					flexShrink: flexRatio.none,
 					paddingVertical: stacked ? space.none : space.sm,
 				},
 				style,
@@ -149,17 +154,23 @@ function AppHeaderControls({
 	const [leadingWidth, setLeadingWidth] = useState<number>();
 	const [childrenWidth, setChildrenWidth] = useState<number>();
 	const [trailingWidth, setTrailingWidth] = useState<number>();
+	const [hadReadyActions, setHadReadyActions] = useState(false);
 	if (hasChildren !== hadChildren) {
 		setHadChildren(hasChildren);
 		setChildrenWidth(undefined);
 	}
 
+	const measuringChildren =
+		desktop && hasChildren && childrenWidth === undefined;
+	const measuringLateChildren = measuringChildren && hadReadyActions;
 	const ready =
 		!desktop ||
 		(rowWidth !== undefined &&
 			(!leading || leadingWidth !== undefined) &&
-			(!hasChildren || childrenWidth !== undefined) &&
+			(!measuringChildren || measuringLateChildren) &&
 			(!trailing || trailingWidth !== undefined));
+	const hasReadyActions = desktop && ready && actions.length > 0;
+	if (hasReadyActions !== hadReadyActions) setHadReadyActions(hasReadyActions);
 	const roomBeforeTrailing =
 		(rowWidth ?? windowWidth - 2 * space.xs) -
 		(leading ? (leadingWidth ?? appBarActionPitch) : 0) -
@@ -180,7 +191,7 @@ function AppHeaderControls({
 			testID="app-header-controls"
 			onLayout={measureWidth(setRowWidth)}
 			style={{
-				flex: 1,
+				flex: flexRatio.standard,
 				flexDirection: "row",
 				alignItems: "center",
 				minWidth: space.none,
@@ -194,12 +205,24 @@ function AppHeaderControls({
 					{leading}
 				</View>
 			)}
-			{title ?? <View style={{ flex: 1 }} />}
+			{title ?? <View style={{ flex: flexRatio.standard }} />}
 			{children && (
 				<View
 					testID="app-header-children"
 					onLayout={measureWidth(setChildrenWidth)}
-					style={{ flexDirection: "row", alignItems: "center" }}
+					aria-hidden={measuringLateChildren || undefined}
+					{...(Platform.OS === "web" && measuringLateChildren
+						? { inert: true }
+						: {})}
+					style={[
+						{ flexDirection: "row", alignItems: "center" },
+						measuringLateChildren && {
+							position: "absolute",
+							start: space.none,
+							opacity: opacity.hidden,
+							pointerEvents: "none",
+						},
+					]}
 				>
 					{children}
 				</View>
@@ -223,7 +246,7 @@ function AppHeaderControls({
 					onLayout={measureWidth(setTrailingWidth)}
 					style={{
 						maxWidth: trailingMax,
-						flexShrink: ready ? 0 : 1,
+						flexShrink: ready ? flexRatio.none : flexRatio.standard,
 					}}
 				>
 					{trailing}
