@@ -46,7 +46,7 @@
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
 		"react-i18next": "18.0.3",
-		"react-native": "0.88.1",
+		"react-native": "0.88.2",
 		"react-native-gesture-handler": "~3.5.0",
 		"react-native-paper": "5.15.5",
 		"react-native-paper-dates": "^0.24.0",
