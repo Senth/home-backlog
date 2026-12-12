@@ -22,6 +22,7 @@ import {
 	appBarActionPitch,
 	appBarStackBreakpoint,
 	appBarTitleMin,
+	compactBreakpoint,
 	size,
 	space,
 	touchTarget,
@@ -141,17 +142,38 @@ function AppHeaderControls({
 	title?: ReactNode;
 	actions: readonly AppHeaderAction[];
 }) {
+	const desktop = windowWidth >= compactBreakpoint;
+	const hasChildren = Boolean(children);
+	const [hadChildren, setHadChildren] = useState(hasChildren);
 	const [rowWidth, setRowWidth] = useState<number>();
 	const [leadingWidth, setLeadingWidth] = useState<number>();
-	const [childrenWidth, setChildrenWidth] = useState(0);
+	const [childrenWidth, setChildrenWidth] = useState<number>();
 	const [trailingWidth, setTrailingWidth] = useState<number>();
-	const room =
+	if (hasChildren !== hadChildren) {
+		setHadChildren(hasChildren);
+		setChildrenWidth(undefined);
+	}
+
+	const ready =
+		!desktop ||
+		(rowWidth !== undefined &&
+			(!leading || leadingWidth !== undefined) &&
+			(!hasChildren || childrenWidth !== undefined) &&
+			(!trailing || trailingWidth !== undefined));
+	const roomBeforeTrailing =
 		(rowWidth ?? windowWidth - 2 * space.xs) -
 		(leading ? (leadingWidth ?? appBarActionPitch) : 0) -
 		(title ? appBarTitleMin : 0) -
-		(children ? childrenWidth : 0) -
-		(trailing ? (trailingWidth ?? touchTarget + space.xs) : 0);
-	const visible = visibleAppBarActions(room, actions.length);
+		(hasChildren ? (childrenWidth ?? 0) : 0);
+	const trailingMin = touchTarget + space.xs;
+	const trailingMax = Math.max(
+		trailingMin,
+		roomBeforeTrailing - (actions.length > 0 ? appBarActionPitch : 0),
+	);
+	const room =
+		roomBeforeTrailing -
+		(trailing ? Math.min(trailingWidth ?? trailingMin, trailingMax) : 0);
+	const visible = ready ? visibleAppBarActions(room, actions.length) : 0;
 
 	return (
 		<View
@@ -165,7 +187,12 @@ function AppHeaderControls({
 			}}
 		>
 			{leading && (
-				<View onLayout={measureWidth(setLeadingWidth)}>{leading}</View>
+				<View
+					testID="app-header-leading"
+					onLayout={measureWidth(setLeadingWidth)}
+				>
+					{leading}
+				</View>
 			)}
 			{title ?? <View style={{ flex: 1 }} />}
 			{children && (
@@ -187,13 +214,17 @@ function AppHeaderControls({
 					/>
 				</View>
 			))}
-			{visible < actions.length && (
+			{ready && visible < actions.length && (
 				<AppHeaderOverflow actions={actions.slice(visible)} />
 			)}
 			{trailing && (
 				<View
 					testID="app-header-trailing"
 					onLayout={measureWidth(setTrailingWidth)}
+					style={{
+						maxWidth: trailingMax,
+						flexShrink: ready ? 0 : 1,
+					}}
 				>
 					{trailing}
 				</View>

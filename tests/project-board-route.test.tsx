@@ -165,6 +165,19 @@ async function renderBoard(width: number) {
 	);
 }
 
+async function measureDesktopHeader() {
+	for (const [part, width] of [
+		["controls", 1192],
+		["leading", 60],
+		["children", 130],
+		["trailing", 140],
+	] as const) {
+		await fireEvent(screen.getByTestId(`app-header-${part}`), "layout", {
+			nativeEvent: { layout: { width } },
+		});
+	}
+}
+
 beforeEach(() => {
 	jest.clearAllMocks();
 	mockSelection.selecting = false;
@@ -211,6 +224,7 @@ it("opens the details screen from Edit on phone", async () => {
 
 it("opens details beside the project from Edit on desktop", async () => {
 	await renderBoard(1280);
+	await measureDesktopHeader();
 
 	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
 	expect(mockSetParams).toHaveBeenCalledWith({ card: "project" });
@@ -221,6 +235,7 @@ it("offers to finish when subtree reach hides the only completed step", async ()
 	mockDirectNodes = mockNodes;
 	mockNodes = [];
 	await renderBoard(1280);
+	await measureDesktopHeader();
 
 	expect(
 		screen.getByRole("button", { name: "Move to Done" }),

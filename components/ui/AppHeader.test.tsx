@@ -23,7 +23,7 @@ async function renderActions(width: number, withMoveToDone = false) {
 		lng: "en-US",
 		resources: { "en-US": { translation: enUS } },
 	});
-	await render(
+	const header = (withMoveToDone: boolean) => (
 		<I18nextProvider i18n={i18n}>
 			<Provider theme={lightTheme}>
 				<AppHeader
@@ -56,9 +56,15 @@ async function renderActions(width: number, withMoveToDone = false) {
 					{withMoveToDone && <Button onPress={jest.fn()}>Move to Done</Button>}
 				</AppHeader>
 			</Provider>
-		</I18nextProvider>,
+		</I18nextProvider>
 	);
-	return { filter, edit, selectCards };
+	const rendered = await render(header(withMoveToDone));
+	return {
+		filter,
+		edit,
+		selectCards,
+		setMoveToDone: (show: boolean) => rendered.rerender(header(show)),
+	};
 }
 
 async function measure(
@@ -66,6 +72,12 @@ async function measure(
 	width: number,
 ) {
 	await fireEvent(element, "layout", { nativeEvent: { layout: { width } } });
+}
+
+function availableActions() {
+	return ["Filter", "Edit", "Select cards", moreActions].filter((name) =>
+		screen.queryByRole("button", { name }),
+	);
 }
 
 describe("AppHeader", () => {
@@ -143,20 +155,61 @@ describe("AppHeader", () => {
 		},
 	);
 
-	it("moves actions into More actions when measured controls take the room", async () => {
-		const { filter } = await renderActions(480, true);
-		expect(screen.queryByRole("button", { name: moreActions })).toBeNull();
+	it.each([
+		{ windowWidth: 720, row: 632, expected: ["Filter", moreActions] },
+		{
+			windowWidth: 800,
+			row: 712,
+			expected: ["Filter", "Edit", "Select cards"],
+		},
+	])(
+		"waits for fixed controls at $windowWidth px",
+		async ({ windowWidth, row, expected }) => {
+			await renderActions(windowWidth, true);
+			expect(availableActions()).toEqual([]);
 
-		await measure(screen.getByTestId("app-header-controls"), 450);
-		expect(screen.getByRole("button", { name: moreActions })).toBeOnTheScreen();
+			await measure(screen.getByTestId("app-header-controls"), row);
+			await measure(screen.getByTestId("app-header-trailing"), 140);
+			await measure(screen.getByTestId("app-header-leading"), 60);
+			expect(availableActions()).toEqual([]);
 
-		await measure(screen.getByTestId("app-header-trailing"), 100);
-		expect(screen.getByRole("button", { name: "Filter" })).toBeOnTheScreen();
+			await measure(screen.getByTestId("app-header-children"), 130);
+			expect(availableActions()).toEqual(expected);
+		},
+	);
 
-		await measure(screen.getByTestId("app-header-children"), 60);
-		expect(screen.queryByRole("button", { name: "Filter" })).toBeNull();
+	it("keeps actions reachable beside a long account name and Move to Done", async () => {
+		const { filter } = await renderActions(720, true);
+		await measure(screen.getByTestId("app-header-controls"), 632);
+		await measure(screen.getByTestId("app-header-trailing"), 260);
+		await measure(screen.getByTestId("app-header-leading"), 60);
+		await measure(screen.getByTestId("app-header-children"), 130);
+		expect(availableActions()).toEqual([moreActions]);
+
+		await measure(screen.getByTestId("app-header-trailing"), 222);
+		expect(availableActions()).toEqual([moreActions]);
 		await fireEvent.press(screen.getByRole("button", { name: moreActions }));
 		await fireEvent.press(screen.getByRole("menuitem", { name: "Filter" }));
 		expect(filter).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for Move to Done each time it mounts after the actions", async () => {
+		const { selectCards, setMoveToDone } = await renderActions(720);
+		await measure(screen.getByTestId("app-header-controls"), 632);
+		await measure(screen.getByTestId("app-header-trailing"), 140);
+		await measure(screen.getByTestId("app-header-leading"), 60);
+		await fireEvent.press(screen.getByRole("button", { name: "Select cards" }));
+
+		for (const width of [130, 170]) {
+			await setMoveToDone(true);
+			expect(availableActions()).toEqual([]);
+			await measure(screen.getByTestId("app-header-children"), width);
+			await fireEvent.press(screen.getByRole("button", { name: moreActions }));
+			await fireEvent.press(
+				screen.getByRole("menuitem", { name: "Select cards" }),
+			);
+			await setMoveToDone(false);
+		}
+		expect(selectCards).toHaveBeenCalledTimes(3);
 	});
 });

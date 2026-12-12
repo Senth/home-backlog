@@ -292,6 +292,15 @@ function SelectionBoard({ current }: { current: TestBoardProps }) {
 
 const viewportHeight = 844;
 
+async function measureHeader(viewport: number) {
+	const controls = screen.queryByTestId("app-header-controls");
+	if (controls) {
+		await fireEvent(controls, "layout", {
+			nativeEvent: { layout: { width: viewport } },
+		});
+	}
+}
+
 async function renderBoard(props: TestBoardProps, measure = true) {
 	Dimensions.set({
 		window: {
@@ -318,6 +327,7 @@ async function renderBoard(props: TestBoardProps, measure = true) {
 		</SafeAreaProvider>
 	);
 	const utils = await render(tree(props));
+	await measureHeader(props.viewport);
 	// The board measures itself before drawing any column; the layout event is
 	// what a browser delivers on mount, and it is the board's own View that
 	// carries `onLayout` — not the providers around it.
@@ -490,6 +500,7 @@ describe("Board", () => {
 		expect(
 			screen.getByText('board.movedCardsTo:{"count":2,"column":"status.done"}'),
 		).toBeOnTheScreen();
+		await measureHeader(1440);
 		expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 		await fireEvent.press(screen.getByText("common.undo"));
 		expect(moveNodes).toHaveBeenLastCalledWith(
@@ -609,6 +620,7 @@ describe("Board", () => {
 					screen.getByText('board.moveCardsToFab:{"count":1}'),
 				).toBeOnTheScreen();
 			await fireEvent.press(screen.getByLabelText("board.stopSelecting"));
+			await measureHeader(viewport);
 			expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 			expect(screen.getAllByText(/board\.addTo:/).length).toBeGreaterThan(0);
 		},
@@ -667,6 +679,7 @@ describe("Board", () => {
 					rank: ranks[index],
 				})),
 			);
+			await measureHeader(viewport);
 			expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 			expect(
 				screen.getAllByText(

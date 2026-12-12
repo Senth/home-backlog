@@ -174,7 +174,15 @@ export function AccountMenu() {
 								px={size.avatarSm}
 								fallbackIcon={showName ? "account" : undefined}
 							/>
-							{showName ? <Text variant="labelLarge">{name}</Text> : null}
+							{showName ? (
+								<Text
+									variant="labelLarge"
+									numberOfLines={1}
+									style={{ flexShrink: 1 }}
+								>
+									{name}
+								</Text>
+							) : null}
 						</View>
 					</TouchableRipple>
 				}
