@@ -145,6 +145,7 @@ export default function NodeBoard() {
 	const moveToDoneButton = (
 		<Button
 			mode="text"
+			compact={desktop}
 			onPress={moveToDone}
 			style={[
 				{
@@ -253,7 +254,7 @@ export default function NodeBoard() {
 	if (board === null) return null;
 
 	const actions: AppHeaderAction[] = [];
-	if (node !== null) {
+	if (node !== null && (!desktop || !direct.loading)) {
 		if (showFilterAction) {
 			actions.push({
 				key: "filter",

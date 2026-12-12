@@ -315,6 +315,7 @@ function AppHeaderOverflow({
 			visible={open}
 			onDismiss={dismiss}
 			overlayAccessibilityLabel={t("common.closeMenu")}
+			anchorPosition="bottom"
 			anchor={
 				<View
 					ref={(instance) => {

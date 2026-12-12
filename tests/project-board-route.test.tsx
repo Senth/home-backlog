@@ -158,20 +158,23 @@ async function renderBoard(width: number) {
 			fontScale: viewportFontScale,
 		},
 	});
-	return render(
-		<Provider theme={lightTheme} settings={{ icon: PaperIcon }}>
-			<NodeBoard />
-		</Provider>,
-	);
+	return render(<NodeBoard />, {
+		wrapper: ({ children }) => (
+			<Provider theme={lightTheme} settings={{ icon: PaperIcon }}>
+				{children}
+			</Provider>
+		),
+	});
 }
 
-async function measureDesktopHeader() {
+async function measureDesktopHeader(includeMoveToDone = true) {
 	for (const [part, width] of [
 		["controls", 1192],
 		["leading", 60],
 		["children", 130],
 		["trailing", 140],
 	] as const) {
+		if (part === "children" && !includeMoveToDone) continue;
 		await fireEvent(screen.getByTestId(`app-header-${part}`), "layout", {
 			nativeEvent: { layout: { width } },
 		});
@@ -215,20 +218,35 @@ it("shows phone offer below the home subtitle", async () => {
 	).toBeOnTheScreen();
 });
 
-it("opens the details screen from Edit on phone", async () => {
+it("opens the details screen from Edit on phone while steps are loading", async () => {
+	mockLoading = true;
 	await renderBoard(480);
 
 	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
 	expect(mockPush).toHaveBeenCalledWith(detailsHref("project"));
 });
 
-it("opens details beside the project from Edit on desktop", async () => {
-	await renderBoard(1280);
-	await measureDesktopHeader();
+it.each([true, false])(
+	"waits for the desktop finish offer decision before showing Edit (all steps done: %s)",
+	async (allDone) => {
+		mockLoading = true;
+		const { rerender } = await renderBoard(1280);
+		await measureDesktopHeader(false);
+		const edit = () => screen.queryByRole("button", { name: "board.edit" });
+		expect(edit()).toBeNull();
 
-	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
-	expect(mockSetParams).toHaveBeenCalledWith({ card: "project" });
-});
+		mockLoading = false;
+		if (!allDone) mockNodes = [node("step", "project", "next_up")];
+		await rerender(<NodeBoard />);
+		if (allDone) {
+			expect(edit()).toBeNull();
+			await measureDesktopHeader();
+		}
+
+		await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
+		expect(mockSetParams).toHaveBeenCalledWith({ card: "project" });
+	},
+);
 
 it("offers to finish when subtree reach hides the only completed step", async () => {
 	mockReach = "subtree";
