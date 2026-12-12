@@ -62,11 +62,12 @@ async function renderActions(
 	};
 }
 
-async function measure(
-	element: ReturnType<typeof screen.getByTestId>,
-	width: number,
-) {
-	await fireEvent(element, "layout", { nativeEvent: { layout: { width } } });
+async function measure(testID: string, width: number) {
+	await fireEvent(
+		screen.getByTestId(testID, { includeHiddenElements: true }),
+		"layout",
+		{ nativeEvent: { layout: { width } } },
+	);
 }
 
 function availableActions() {
@@ -163,60 +164,63 @@ describe("AppHeader", () => {
 			await renderActions(windowWidth, true);
 			expect(availableActions()).toEqual([]);
 
-			await measure(screen.getByTestId("app-header-controls"), row);
-			await measure(screen.getByTestId("app-header-trailing"), 140);
-			await measure(screen.getByTestId("app-header-leading"), 60);
+			await measure("app-header-controls", row);
+			await measure("app-header-trailing", 140);
+			await measure("app-header-leading", 60);
 			expect(availableActions()).toEqual([]);
 
-			await measure(screen.getByTestId("app-header-children"), 130);
+			await measure("app-header-children", 130);
 			expect(availableActions()).toEqual(expected);
 		},
 	);
 
 	it("keeps actions reachable beside a long account name and Move to Done", async () => {
 		const { filter } = await renderActions(720, true);
-		await measure(screen.getByTestId("app-header-controls"), 632);
-		await measure(screen.getByTestId("app-header-trailing"), 260);
-		await measure(screen.getByTestId("app-header-leading"), 60);
-		await measure(screen.getByTestId("app-header-children"), 130);
+		await measure("app-header-controls", 632);
+		await measure("app-header-trailing", 260);
+		await measure("app-header-leading", 60);
+		await measure("app-header-children", 130);
 		expect(availableActions()).toEqual([moreActions]);
 
-		await measure(screen.getByTestId("app-header-trailing"), 222);
+		await measure("app-header-trailing", 222);
 		expect(availableActions()).toEqual([moreActions]);
 		await fireEvent.press(screen.getByRole("button", { name: moreActions }));
 		await fireEvent.press(screen.getByRole("menuitem", { name: "Filter" }));
 		expect(filter).toHaveBeenCalledTimes(1);
 	});
 
-	it("measures Move to Done before revealing the first actions", async () => {
+	it("reveals Move to Done together with the first desktop actions", async () => {
 		const { setMoveToDone } = await renderActions(720, false, false);
-		await measure(screen.getByTestId("app-header-controls"), 632);
-		await measure(screen.getByTestId("app-header-trailing"), 140);
-		await measure(screen.getByTestId("app-header-leading"), 60);
+		await measure("app-header-controls", 632);
+		await measure("app-header-trailing", 140);
+		await measure("app-header-leading", 60);
 
 		await setMoveToDone(true);
 		expect(availableActions()).toEqual([]);
-		await measure(screen.getByTestId("app-header-children"), 130);
+		expect(
+			screen.getByRole("button", {
+				name: "Move to Done",
+				includeHiddenElements: true,
+			}),
+		).not.toBeVisible();
+		expect(screen.queryByRole("button", { name: "Move to Done" })).toBeNull();
+		await measure("app-header-children", 130);
+		expect(screen.getByRole("button", { name: "Move to Done" })).toBeVisible();
 		expect(availableActions()).toEqual(["Filter", moreActions]);
 	});
 
 	it("waits for Move to Done each time it mounts after the actions", async () => {
 		const { selectCards, setMoveToDone } = await renderActions(720);
-		await measure(screen.getByTestId("app-header-controls"), 632);
-		await measure(screen.getByTestId("app-header-trailing"), 140);
-		await measure(screen.getByTestId("app-header-leading"), 60);
+		await measure("app-header-controls", 632);
+		await measure("app-header-trailing", 140);
+		await measure("app-header-leading", 60);
 		await fireEvent.press(screen.getByRole("button", { name: "Select cards" }));
 
 		for (const width of [130, 170]) {
 			await setMoveToDone(true);
 			expect(availableActions()).toEqual(["Filter", "Edit", "Select cards"]);
 			expect(screen.queryByRole("button", { name: "Move to Done" })).toBeNull();
-			await measure(
-				screen.getByTestId("app-header-children", {
-					includeHiddenElements: true,
-				}),
-				width,
-			);
+			await measure("app-header-children", width);
 			await fireEvent.press(screen.getByRole("button", { name: moreActions }));
 			await fireEvent.press(
 				screen.getByRole("menuitem", { name: "Select cards" }),

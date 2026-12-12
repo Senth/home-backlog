@@ -171,6 +171,7 @@ function AppHeaderControls({
 			(!leading || leadingWidth !== undefined) &&
 			(!measuringChildren || measuringLateChildren) &&
 			(!trailing || trailingWidth !== undefined));
+	const hideChildren = !ready || measuringLateChildren;
 	const hasReadyActions = desktop && ready && actions.length > 0;
 	if (hasReadyActions !== hadReadyActions) setHadReadyActions(hasReadyActions);
 	const roomBeforeTrailing =
@@ -234,17 +235,17 @@ function AppHeaderControls({
 				<View
 					testID="app-header-children"
 					onLayout={measureWidth(setChildrenWidth)}
-					aria-hidden={measuringLateChildren || undefined}
-					{...(Platform.OS === "web" && measuringLateChildren
-						? { inert: true }
-						: {})}
+					aria-hidden={hideChildren || undefined}
+					{...(Platform.OS === "web" && hideChildren ? { inert: true } : {})}
 					style={[
 						{ flexDirection: "row", alignItems: "center" },
+						hideChildren && {
+							opacity: opacity.hidden,
+							pointerEvents: "none",
+						},
 						measuringLateChildren && {
 							position: "absolute",
 							start: space.none,
-							opacity: opacity.hidden,
-							pointerEvents: "none",
 						},
 					]}
 				>

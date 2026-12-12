@@ -175,9 +175,11 @@ async function measureDesktopHeader(includeMoveToDone = true) {
 		["trailing", 140],
 	] as const) {
 		if (part === "children" && !includeMoveToDone) continue;
-		await fireEvent(screen.getByTestId(`app-header-${part}`), "layout", {
-			nativeEvent: { layout: { width } },
-		});
+		await fireEvent(
+			screen.getByTestId(`app-header-${part}`, { includeHiddenElements: true }),
+			"layout",
+			{ nativeEvent: { layout: { width } } },
+		);
 	}
 }
 
@@ -194,6 +196,7 @@ beforeEach(() => {
 
 it("shows desktop offer and returns to the parent board", async () => {
 	await renderBoard(1280);
+	await measureDesktopHeader();
 
 	expect(screen.getByText("board.allStepsDone")).toBeOnTheScreen();
 	expect(
