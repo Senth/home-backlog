@@ -11,18 +11,6 @@ import {
 	touchTargetStyle,
 } from "@/theme/tokens";
 
-export function SelectCardsAction({ onPress }: { onPress: () => void }) {
-	const { t } = useTranslation();
-	return (
-		<Appbar.Action
-			icon="checkbox-multiple-marked-outline"
-			accessibilityLabel={t("board.selectCards")}
-			onPress={onPress}
-			style={touchTargetStyle}
-		/>
-	);
-}
-
 export function SelectionBar({
 	selection,
 }: {

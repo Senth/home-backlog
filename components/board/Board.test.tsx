@@ -44,15 +44,13 @@ import {
 	type ViewInstance,
 } from "react-native";
 import { DragArea } from "@/components/board/DragArea";
-import {
-	SelectCardsAction,
-	SelectionBar,
-} from "@/components/board/SelectionBar";
+import { SelectionBar } from "@/components/board/SelectionBar";
 import {
 	boardKey,
 	cardKey,
 	columnKey,
 } from "@/components/board/use-board-drag";
+import { AppHeader } from "@/components/ui/AppHeader";
 import { createNode, moveNodes } from "@/data/nodes";
 import { useCardSelection } from "@/hooks/use-card-selection";
 import { requestProjectFinish } from "@/hooks/use-finish-param";
@@ -253,9 +251,19 @@ function SelectionBoard({ current }: { current: TestBoardProps }) {
 		<>
 			{selection.selecting ? (
 				<SelectionBar selection={selection} />
-			) : (
-				<SelectCardsAction onPress={selection.start} />
-			)}
+			) : current.reach !== "subtree" ? (
+				<AppHeader
+					title=""
+					actions={[
+						{
+							key: "select",
+							icon: "checkbox-multiple-marked-outline",
+							label: "board.selectCards",
+							onPress: selection.start,
+						},
+					]}
+				/>
+			) : null}
 			<Board
 				homeId="home-1"
 				parent={current.parent ?? null}
@@ -284,6 +292,15 @@ function SelectionBoard({ current }: { current: TestBoardProps }) {
 
 const viewportHeight = 844;
 
+async function measureHeader(viewport: number) {
+	const controls = screen.queryByTestId("app-header-controls");
+	if (controls) {
+		await fireEvent(controls, "layout", {
+			nativeEvent: { layout: { width: viewport } },
+		});
+	}
+}
+
 async function renderBoard(props: TestBoardProps, measure = true) {
 	Dimensions.set({
 		window: {
@@ -310,6 +327,7 @@ async function renderBoard(props: TestBoardProps, measure = true) {
 		</SafeAreaProvider>
 	);
 	const utils = await render(tree(props));
+	await measureHeader(props.viewport);
 	// The board measures itself before drawing any column; the layout event is
 	// what a browser delivers on mount, and it is the board's own View that
 	// carries `onLayout` — not the providers around it.
@@ -358,7 +376,7 @@ describe("Board", () => {
 		},
 	);
 
-	it("opens project details from its menu, switches cards, closes, and clears details before drilling in", async () => {
+	it("edits a project from its card menu, switches cards, closes, and clears details before drilling in", async () => {
 		mockSearchParams = { card: "other-card" };
 		const project = { ...node("backlog"), childCount: 1 };
 		await renderBoard({ loading: false, viewport: 1920, nodes: [project] });
@@ -367,7 +385,7 @@ describe("Board", () => {
 		await fireEvent.press(screen.getAllByLabelText("board.actions")[0], {
 			stopPropagation: jest.fn(),
 		});
-		await fireEvent.press(screen.getByText("board.details"));
+		await fireEvent.press(screen.getByText("board.edit"));
 		expect(mockSetParams).toHaveBeenLastCalledWith({ card: project.id });
 		await act(() => pane().onOpenNode("third-card"));
 		expect(mockSetParams).toHaveBeenLastCalledWith({ card: "third-card" });
@@ -482,6 +500,7 @@ describe("Board", () => {
 		expect(
 			screen.getByText('board.movedCardsTo:{"count":2,"column":"status.done"}'),
 		).toBeOnTheScreen();
+		await measureHeader(1440);
 		expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 		await fireEvent.press(screen.getByText("common.undo"));
 		expect(moveNodes).toHaveBeenLastCalledWith(
@@ -601,6 +620,7 @@ describe("Board", () => {
 					screen.getByText('board.moveCardsToFab:{"count":1}'),
 				).toBeOnTheScreen();
 			await fireEvent.press(screen.getByLabelText("board.stopSelecting"));
+			await measureHeader(viewport);
 			expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 			expect(screen.getAllByText(/board\.addTo:/).length).toBeGreaterThan(0);
 		},
@@ -659,6 +679,7 @@ describe("Board", () => {
 					rank: ranks[index],
 				})),
 			);
+			await measureHeader(viewport);
 			expect(screen.getByLabelText("board.selectCards")).toBeOnTheScreen();
 			expect(
 				screen.getAllByText(

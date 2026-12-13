@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Dimensions } from "react-native";
 import { Provider } from "react-native-paper";
 import NodeBoard from "@/app/(app)/(tabs)/projects/[nodeId]/index";
-import { boardHref } from "@/components/board/board-href";
+import { boardHref, detailsHref } from "@/components/board/board-href";
 import { PaperIcon } from "@/components/ui/PaperIcon";
 import { requestProjectFinish } from "@/hooks/use-finish-param";
 import type { BoardReach } from "@/models/board-filter";
@@ -10,6 +10,8 @@ import type { Node, Status } from "@/models/node";
 import { lightTheme } from "@/theme";
 
 const mockDismissTo = jest.fn();
+const mockPush = jest.fn();
+const mockSetParams = jest.fn();
 const mockSelection = {
 	selecting: false,
 	start: jest.fn(),
@@ -31,6 +33,12 @@ jest.mock("expo-router", () => ({
 	router: {
 		get dismissTo() {
 			return mockDismissTo;
+		},
+		get push() {
+			return mockPush;
+		},
+		get setParams() {
+			return mockSetParams;
 		},
 	},
 	useLocalSearchParams: () => ({ nodeId: "project" }),
@@ -55,17 +63,12 @@ jest.mock("@/components/board/Board", () => ({
 	Board: () => null,
 }));
 jest.mock("@/components/board/BoardFilterSheet", () => ({
-	BoardFilterAction: () => null,
 	BoardFilterSheet: () => null,
-}));
-jest.mock("@/components/board/BoardMenu", () => ({
-	BoardMenu: () => null,
 }));
 jest.mock("@/components/board/Breadcrumbs", () => ({
 	Breadcrumbs: () => null,
 }));
 jest.mock("@/components/board/SelectionBar", () => ({
-	SelectCardsAction: () => null,
 	SelectionBar: () => null,
 }));
 jest.mock("@/components/ui/BackAction", () => ({
@@ -155,11 +158,29 @@ async function renderBoard(width: number) {
 			fontScale: viewportFontScale,
 		},
 	});
-	return render(
-		<Provider theme={lightTheme} settings={{ icon: PaperIcon }}>
-			<NodeBoard />
-		</Provider>,
-	);
+	return render(<NodeBoard />, {
+		wrapper: ({ children }) => (
+			<Provider theme={lightTheme} settings={{ icon: PaperIcon }}>
+				{children}
+			</Provider>
+		),
+	});
+}
+
+async function measureDesktopHeader(includeMoveToDone = true) {
+	for (const [part, width] of [
+		["controls", 1192],
+		["leading", 60],
+		["children", 130],
+		["trailing", 140],
+	] as const) {
+		if (part === "children" && !includeMoveToDone) continue;
+		await fireEvent(
+			screen.getByTestId(`app-header-${part}`, { includeHiddenElements: true }),
+			"layout",
+			{ nativeEvent: { layout: { width } } },
+		);
+	}
 }
 
 beforeEach(() => {
@@ -175,6 +196,7 @@ beforeEach(() => {
 
 it("shows desktop offer and returns to the parent board", async () => {
 	await renderBoard(1280);
+	await measureDesktopHeader();
 
 	expect(screen.getByText("board.allStepsDone")).toBeOnTheScreen();
 	expect(
@@ -199,15 +221,49 @@ it("shows phone offer below the home subtitle", async () => {
 	).toBeOnTheScreen();
 });
 
+it("opens the details screen from Edit on phone while steps are loading", async () => {
+	mockLoading = true;
+	await renderBoard(480);
+
+	await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
+	expect(mockPush).toHaveBeenCalledWith(detailsHref("project"));
+});
+
+it.each([true, false])(
+	"waits for the desktop finish offer decision before showing Edit (all steps done: %s)",
+	async (allDone) => {
+		mockLoading = true;
+		const { rerender } = await renderBoard(1280);
+		await measureDesktopHeader(false);
+		const edit = () => screen.queryByRole("button", { name: "board.edit" });
+		expect(edit()).toBeNull();
+
+		mockLoading = false;
+		if (!allDone) mockNodes = [node("step", "project", "next_up")];
+		await rerender(<NodeBoard />);
+		if (allDone) {
+			expect(edit()).toBeNull();
+			await measureDesktopHeader();
+		}
+
+		await fireEvent.press(screen.getByRole("button", { name: "board.edit" }));
+		expect(mockSetParams).toHaveBeenCalledWith({ card: "project" });
+	},
+);
+
 it("offers to finish when subtree reach hides the only completed step", async () => {
 	mockReach = "subtree";
 	mockDirectNodes = mockNodes;
 	mockNodes = [];
 	await renderBoard(1280);
+	await measureDesktopHeader();
 
 	expect(
 		screen.getByRole("button", { name: "Move to Done" }),
 	).toBeOnTheScreen();
+	expect(
+		screen.queryByRole("button", { name: "board.selectCards" }),
+	).toBeNull();
 });
 
 it.each([

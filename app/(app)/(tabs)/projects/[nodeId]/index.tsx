@@ -6,18 +6,15 @@ import { useWindowDimensions, View, type ViewInstance } from "react-native";
 import { Button, Snackbar, Text } from "react-native-paper";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { Board } from "@/components/board/Board";
-import {
-	BoardFilterAction,
-	BoardFilterSheet,
-} from "@/components/board/BoardFilterSheet";
-import { BoardMenu } from "@/components/board/BoardMenu";
+import { BoardFilterSheet } from "@/components/board/BoardFilterSheet";
 import { Breadcrumbs } from "@/components/board/Breadcrumbs";
-import { boardHref, goneHref } from "@/components/board/board-href";
 import {
-	SelectCardsAction,
-	SelectionBar,
-} from "@/components/board/SelectionBar";
-import { AppHeader } from "@/components/ui/AppHeader";
+	boardHref,
+	detailsHref,
+	goneHref,
+} from "@/components/board/board-href";
+import { SelectionBar } from "@/components/board/SelectionBar";
+import { AppHeader, type AppHeaderAction } from "@/components/ui/AppHeader";
 import { BackAction } from "@/components/ui/BackAction";
 import { LoadingIndicator } from "@/components/ui/LoadingIndicator";
 import { PaperIcon } from "@/components/ui/PaperIcon";
@@ -37,7 +34,6 @@ import { allStepsDone, effectiveLocation } from "@/models/node";
 import { useAppTheme } from "@/theme";
 import {
 	compactBreakpoint,
-	denseBreakpoint,
 	focusRing,
 	icon,
 	space,
@@ -64,7 +60,6 @@ export default function NodeBoard() {
 	const { t } = useTranslation();
 	const theme = useAppTheme();
 	const { width } = useWindowDimensions();
-	const dense = width < denseBreakpoint;
 	const { nodeId } = useLocalSearchParams<{ nodeId: string }>();
 	const { activeHome } = useHome();
 	const notice = useGoneNotice();
@@ -95,9 +90,6 @@ export default function NodeBoard() {
 	const { locations } = useLocations(homeId);
 	const [filterOpen, setFilterOpen] = useState(false);
 	const filterAnchor = useRef<ViewInstance>(null);
-	const filterSet =
-		filter !== null &&
-		(filter.conditions.length > 0 || filter.reach === "subtree");
 
 	// The labels every card on this board inherits (#100): the board node's own
 	// chain, already held — the board node itself by `useNode`, everything above
@@ -131,9 +123,6 @@ export default function NodeBoard() {
 	// from the one listener this screen holds.
 	const locationsById = new Map(locations.map((l) => [l.id, l]));
 
-	// The filter action exists where a condition could change something (D10);
-	// the board menu, which now only renames, only where there is a card to
-	// rename — the root board has none.
 	const members = activeHome === null ? [] : membersOf(activeHome);
 	const showFilterAction = filterActionVisible(
 		members.length,
@@ -156,6 +145,7 @@ export default function NodeBoard() {
 	const moveToDoneButton = (
 		<Button
 			mode="text"
+			compact={desktop}
 			onPress={moveToDone}
 			style={[
 				{
@@ -263,6 +253,36 @@ export default function NodeBoard() {
 
 	if (board === null) return null;
 
+	const actions: AppHeaderAction[] = [];
+	if (node !== null && (!desktop || !direct.loading)) {
+		if (showFilterAction) {
+			actions.push({
+				key: "filter",
+				icon: "filter-variant",
+				label: t("board.filter.title"),
+				onPress: () => setFilterOpen(true),
+				anchorRef: filterAnchor,
+			});
+		}
+		actions.push({
+			key: "edit",
+			icon: "pencil-outline",
+			label: t("board.edit"),
+			onPress: () => {
+				if (desktop) router.setParams({ card: node.id });
+				else router.push(detailsHref(node.id));
+			},
+		});
+		if (filter?.reach !== "subtree") {
+			actions.push({
+				key: "select",
+				icon: "checkbox-multiple-marked-outline",
+				label: t("board.selectCards"),
+				onPress: selection.start,
+			});
+		}
+	}
+
 	return (
 		<View style={{ flex: 1, backgroundColor: theme.colors.background }}>
 			{/* Back to wherever the push came from, or to the parent board
@@ -276,6 +296,8 @@ export default function NodeBoard() {
 					title={node?.title ?? ""}
 					titleVariant={desktop ? "headlineSmall" : undefined}
 					subtitle={finishSubtitle}
+					actions={actions}
+					trailing={<AccountMenu />}
 					leading={
 						<BackAction
 							accessibilityLabel={t("board.up")}
@@ -285,41 +307,7 @@ export default function NodeBoard() {
 						/>
 					}
 				>
-					<View
-						style={{
-							flexDirection: "row",
-							flexWrap: "wrap",
-							flexShrink: 1,
-							justifyContent: "flex-end",
-							maxWidth: "100%",
-						}}
-					>
-						{showFinishOffer && desktop ? moveToDoneButton : null}
-						{(filter?.reach ?? "board") === "board" ? (
-							<SelectCardsAction onPress={selection.start} />
-						) : null}
-						{showFilterAction && !dense ? (
-							<BoardFilterAction
-								set={filterSet}
-								onPress={() => setFilterOpen(true)}
-								anchorRef={filterAnchor}
-							/>
-						) : null}
-						{node !== null ? (
-							<BoardMenu
-								homeId={homeId}
-								node={node}
-								onFilter={
-									showFilterAction && dense
-										? () => setFilterOpen(true)
-										: undefined
-								}
-								filterSet={showFilterAction && dense && filterSet}
-								anchorRef={dense ? filterAnchor : undefined}
-							/>
-						) : null}
-						<AccountMenu />
-					</View>
+					{showFinishOffer && desktop ? moveToDoneButton : null}
 				</AppHeader>
 			)}
 			<Breadcrumbs

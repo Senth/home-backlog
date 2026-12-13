@@ -8,7 +8,6 @@ import {
 	type ViewInstance,
 } from "react-native";
 import {
-	Appbar,
 	Button,
 	Chip,
 	Divider,
@@ -49,7 +48,6 @@ import {
 	size,
 	space,
 	touchTarget,
-	touchTargetStyle,
 } from "@/theme/tokens";
 
 const reachSegmentStyle = Platform.select({
@@ -326,7 +324,7 @@ export function BoardFilterSheet({
 						</Text>
 					</View>
 
-					{/* The participant preference, moved here from `BoardMenu` (D8):
+					{/* The participant preference (D8):
 					    a switch, because it hides projects by default rather than
 					    holding cards back for a reason the pills could name. */}
 					<Row
@@ -430,55 +428,5 @@ export function BoardFilterSheet({
 				/>
 			)}
 		</>
-	);
-}
-
-interface BoardFilterActionProps {
-	/** True while the filter holds something back — the dot's whole story. */
-	set: boolean;
-	onPress: () => void;
-	/** Shared with the sheet, so dismissal hands focus back to the funnel. */
-	anchorRef: RefObject<ViewInstance | null>;
-}
-
-/**
- * The board's filter action, in the app bar: a funnel, with the `size.dot`
- * mark when something is held back — the same mark `BoardMenu` hangs on its
- * dots, and the same precedent, not an invention.
- */
-export function BoardFilterAction({
-	set,
-	onPress,
-	anchorRef,
-}: BoardFilterActionProps) {
-	const { t } = useTranslation();
-	const theme = useAppTheme();
-
-	return (
-		<View ref={anchorRef}>
-			<Appbar.Action
-				style={touchTargetStyle}
-				icon="filter-variant"
-				accessibilityLabel={t("board.filter.title")}
-				onPress={onPress}
-			/>
-			{set ? (
-				<View
-					testID="board-filter-mark"
-					style={{
-						// The style prop, not `pointerEvents`: React Native Web
-						// deprecated the prop and warns on every render.
-						pointerEvents: "none",
-						position: "absolute",
-						top: space.sm,
-						right: space.sm,
-						width: size.dot,
-						height: size.dot,
-						borderRadius: radius.full,
-						backgroundColor: theme.colors.primary,
-					}}
-				/>
-			) : null}
-		</View>
 	);
 }

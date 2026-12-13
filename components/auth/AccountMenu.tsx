@@ -24,6 +24,7 @@ import { useTabTrap } from "@/hooks/use-modal-focus";
 import { useAppTheme } from "@/theme";
 import {
 	compactBreakpoint,
+	flexRatio,
 	radius,
 	size,
 	space,
@@ -174,7 +175,15 @@ export function AccountMenu() {
 								px={size.avatarSm}
 								fallbackIcon={showName ? "account" : undefined}
 							/>
-							{showName ? <Text variant="labelLarge">{name}</Text> : null}
+							{showName ? (
+								<Text
+									variant="labelLarge"
+									numberOfLines={1}
+									style={{ flexShrink: flexRatio.standard }}
+								>
+									{name}
+								</Text>
+							) : null}
 						</View>
 					</TouchableRipple>
 				}

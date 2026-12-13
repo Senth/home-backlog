@@ -125,7 +125,7 @@ when it looks identical.**
 | List row | `components/ui/Row.tsx` |
 | Avatar | `components/ui/PersonAvatar.tsx` |
 | Back action | `components/ui/BackAction.tsx` |
-| App bar | `components/ui/AppHeader.tsx` |
+| App bar | `components/ui/AppHeader.tsx` owns which actions show and which go in ⋮ |
 | Icon | `components/ui/PaperIcon.tsx` |
 | Drop zone | `components/node/AttachmentDropZone.tsx` |
 | Empty screen | `components/ui/PlaceholderScreen.tsx` — scaffolding only, never a real empty state |
@@ -183,13 +183,13 @@ Three breakpoints, each earned by a real failure and none a device size: `compac
 bar puts its title on its own line), `denseBreakpoint` (below it comfortable padding costs
 more than it is worth). Long text wraps and a title is never ellipsized. The exception is
 the waiting line in a card's footer: one line, ending in "…" only when it overflows. Rows
-of controls wrap before they shrink below `touchTarget`. At `denseBreakpoint` everything must
-look right. Narrower is best effort, and no test or review targets it.
+of controls wrap before they shrink below `touchTarget`, except app bar actions: those that do
+not fit go in ⋮, least used first. Free width decides, never the title's length. At
+`denseBreakpoint` everything must look right. Narrower is best effort, and no test or review targets it.
 
 ## Decisions
 
-Entries land here only after a rule has been **contested** and then survived or was
-overturned. This is not a log of routine choices.
+Entries land here only after a rule has been **contested**, whether it survived or not.
 
 ### The FAB is the loudest shape on the screen, and that is correct
 

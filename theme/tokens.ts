@@ -109,11 +109,6 @@ export const size = {
 	boardColumnMin: 300,
 	boardColumnMax: 400,
 	/**
-	 * The mark on an app-bar action that has something behind it. Small enough to
-	 * read as a mark rather than a badge, large enough to survive a dark theme.
-	 */
-	dot: 8,
-	/**
 	 * One dot in the card's left gutter (#100) — the priority glyph's dot and a
 	 * label dot are the same size, so a gutter mixing both reads as one column of
 	 * marks. The glyph inside it is `icon.sm`.
@@ -153,6 +148,13 @@ export const aspectRatio = {
 	attachmentHero: 4 / 3,
 	square: 1,
 } as const;
+
+export const flexRatio = {
+	none: 0,
+	standard: 1,
+} as const;
+
+export const opacity = { hidden: 0 } as const;
 
 /**
  * The look of a card while it is being dragged, and the room a drop needs.
@@ -220,6 +222,8 @@ export const border = {
  * and set `minWidth` / `minHeight` on custom pressables.
  */
 export const touchTarget = 48;
+
+export const appBarActionPitch = touchTarget + 2 * 6;
 
 /**
  * The minimum tappable box, as a style prop.
@@ -347,6 +351,7 @@ export const detailsSplitMin = 720;
  * compact bar.
  */
 export const appBarStackBreakpoint = 360;
+export const appBarTitleMin = 160;
 
 /**
  * Width below which comfortable padding costs more than it is worth, and the

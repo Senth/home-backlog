@@ -509,7 +509,6 @@ export function DetailsView({
 				</AppHeader>
 			)}
 
-			{/* Mounted only while open — see `CardMenu`'s identical dialog. */}
 			{renaming && node !== null ? (
 				<TitleDialog
 					visible

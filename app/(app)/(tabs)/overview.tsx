@@ -62,7 +62,7 @@ import { markLaunch } from "@/utils/launch-timing";
  * to is a summary nobody reads. The app bar names the *home*, not the screen:
  * the tab bar already names the screen, and this is the highest-risk place in
  * the app for recording cabin work on the house board, with no breadcrumb to
- * lean on. No `BoardMenu`, because there is no filter here to toggle.
+ * lean on. There is no filter here to toggle.
  *
  * Every read is `useOverview` or `useDashboardCardsConfig`; this file opens no
  * listener of its own, and renders every card through the one `CardSection`.

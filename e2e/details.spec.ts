@@ -139,10 +139,8 @@ test("desktop details stays beside or over the cards, replaces selections, and r
 	await page.keyboard.press("Escape");
 	await expect(pane).toBeHidden();
 	await expect(page).toHaveURL(/\/projects$/);
-	await page
-		.locator(columnSelector("backlog"))
-		.getByText(`${PREFIX}desktop 2`, { exact: true })
-		.click();
+	await editCard(page, `${PREFIX}desktop 2`);
+	await renameFromTitle(page, pane, ids[1], `${PREFIX}desktop renamed`);
 	await pane.getByRole("button", { name: enUS.detail.close }).click();
 	await expect(pane).toBeHidden();
 	await page.goto(`/projects/${ids[0]}/details`);
@@ -178,6 +176,35 @@ async function addCard(page: Page, title: string): Promise<void> {
 	await page.getByRole("textbox").first().fill(title);
 	await page.getByRole("button", { name: enUS.board.add, exact: true }).click();
 	await expect(page.getByText(title)).toBeVisible();
+}
+
+async function editCard(page: Page, title: string): Promise<void> {
+	await clickMenuItem(
+		page,
+		page.locator(CARD, { hasText: title }).getByRole("button", {
+			name: enUS.board.actions,
+		}),
+		enUS.board.edit,
+	);
+}
+
+async function renameFromTitle(
+	page: Page,
+	details: Locator | Page,
+	nodeId: string,
+	title: string,
+): Promise<void> {
+	const card = details.getByTestId("board-card");
+	await card
+		.getByRole("button", { name: enUS.board.rename, exact: true })
+		.click();
+	const dialog = page.getByTestId(`rename-details-${nodeId}-surface`);
+	await dialog.getByRole("textbox").fill(title);
+	await dialog
+		.getByRole("button", { name: enUS.board.rename, exact: true })
+		.click();
+	await expect(card.getByText(title, { exact: true })).toBeVisible();
+	await expect.poll(async () => (await nodeFields(nodeId)).title).toBe(title);
 }
 
 /** A shared root card of the seeded home, by title. */
@@ -232,7 +259,7 @@ test("1: every control on the details screen writes on the spot, and a reload pu
 
 	await gotoAndSettle(page, BOARD);
 	await addCard(page, title);
-	await page.getByText(title).click();
+	await editCard(page, title);
 	await page.waitForURL(/\/projects\/[^/]+\/details$/);
 	const nodeId = new URL(page.url()).pathname.split("/")[2] as string;
 
@@ -383,22 +410,7 @@ test("1: every control on the details screen writes on the spot, and a reload pu
 	).toBeHidden({ timeout: 30_000 });
 	await page.keyboard.press("Escape");
 
-	// Rename from the app bar menu. The notes field reads as text now, so the
-	// dialog's textbox is the only one on the screen — `.last()` still lands
-	// on it.
-	await clickMenuItem(
-		page,
-		page.getByRole("button", { name: enUS.board.actions }),
-		enUS.board.rename,
-	);
-	await page.getByRole("textbox").last().fill(renamed);
-	// Scoped to the dialog: the card's pencil on the face names itself Rename
-	// too (#237), so an unscoped match would find two buttons.
-	await page
-		.getByTestId(`rename-details-${nodeId}-surface`)
-		.getByRole("button", { name: enUS.board.rename, exact: true })
-		.click();
-	await expect(page.getByText(renamed).first()).toBeVisible();
+	await renameFromTitle(page, page, nodeId, renamed);
 
 	// The reload is the second half of the claim: every value comes back from
 	// the server, not from the local cache.

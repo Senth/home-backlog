@@ -11,15 +11,9 @@ import { View, type ViewInstance } from "react-native";
 import { Snackbar } from "react-native-paper";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { Board } from "@/components/board/Board";
-import {
-	BoardFilterAction,
-	BoardFilterSheet,
-} from "@/components/board/BoardFilterSheet";
-import {
-	SelectCardsAction,
-	SelectionBar,
-} from "@/components/board/SelectionBar";
-import { AppHeader } from "@/components/ui/AppHeader";
+import { BoardFilterSheet } from "@/components/board/BoardFilterSheet";
+import { SelectionBar } from "@/components/board/SelectionBar";
+import { AppHeader, type AppHeaderAction } from "@/components/ui/AppHeader";
 import { BackAction } from "@/components/ui/BackAction";
 import { useHome } from "@/contexts/HomeContext";
 import { useBoardFilter } from "@/hooks/use-board-filter";
@@ -119,6 +113,24 @@ export default function Projects() {
 		activeHome?.labels.length ?? 0,
 		locations.length,
 	);
+	const actions: AppHeaderAction[] = [];
+	if (showFilterAction) {
+		actions.push({
+			key: "filter",
+			icon: "filter-variant",
+			label: t("board.filter.title"),
+			onPress: () => setFilterOpen(true),
+			anchorRef: filterAnchor,
+		});
+	}
+	if (filter?.reach !== "subtree") {
+		actions.push({
+			key: "select",
+			icon: "checkbox-multiple-marked-outline",
+			label: t("board.selectCards"),
+			onPress: selection.start,
+		});
+	}
 
 	return (
 		<View style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -127,6 +139,8 @@ export default function Projects() {
 			) : (
 				<AppHeader
 					title={activeHome?.name ?? ""}
+					actions={actions}
+					trailing={<AccountMenu />}
 					leading={
 						<BackAction
 							accessibilityLabel={t(
@@ -139,32 +153,7 @@ export default function Projects() {
 							}
 						/>
 					}
-				>
-					<View
-						style={{
-							flexDirection: "row",
-							flexWrap: "wrap",
-							flexShrink: 1,
-							justifyContent: "flex-end",
-							maxWidth: "100%",
-						}}
-					>
-						{(filter?.reach ?? "board") === "board" ? (
-							<SelectCardsAction onPress={selection.start} />
-						) : null}
-						{showFilterAction ? (
-							<BoardFilterAction
-								set={
-									filter !== null &&
-									(filter.conditions.length > 0 || filter.reach === "subtree")
-								}
-								onPress={() => setFilterOpen(true)}
-								anchorRef={filterAnchor}
-							/>
-						) : null}
-						<AccountMenu />
-					</View>
-				</AppHeader>
+				/>
 			)}
 
 			{homeId ? (

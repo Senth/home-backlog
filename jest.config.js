@@ -1,11 +1,13 @@
 const shared = {
 	clearMocks: true,
 	testPathIgnorePatterns: [
+		"<rootDir>/.tmp/",
 		"<rootDir>/node_modules/",
 		"<rootDir>/tests/rules/",
 		"<rootDir>/e2e/",
 		"<rootDir>/functions/",
 	],
+	modulePathIgnorePatterns: ["<rootDir>/.tmp/"],
 	setupFiles: ["<rootDir>/tests/jest-setup.ts"],
 	transformIgnorePatterns: [
 		"node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|@react-native-firebase|firebase|react-native-paper|fractional-indexing|standard-navigation))",
