@@ -21,9 +21,44 @@ import {
 } from "./home-cascade.js";
 import { region } from "./options.js";
 
+function receiptRef(uid: string, receipt: unknown) {
+	if (
+		typeof receipt !== "string" ||
+		!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(receipt)
+	)
+		throw new HttpsError("invalid-argument", "Invalid deletion receipt.");
+	const id = createHash("sha256")
+		.update(JSON.stringify([uid, receipt]))
+		.digest("hex");
+	return db.collection("accountDeletionReceipts").doc(id);
+}
+
 export const deleteAccount = onCall(
 	{ region, timeoutSeconds: 540 },
 	async (request) => {
+		const input = request.data as {
+			dryRun?: unknown;
+			uid?: unknown;
+			deletionReceipt?: unknown;
+			checkDeletionReceipt?: unknown;
+		} | null;
+		if (input?.checkDeletionReceipt !== undefined) {
+			if (typeof input.uid !== "string" || !input.uid || input.uid.length > 128)
+				throw new HttpsError("invalid-argument", "Invalid account ID.");
+			const receipt = await receiptRef(
+				input.uid,
+				input.checkDeletionReceipt,
+			).get();
+			if (!receipt.exists) return false;
+			try {
+				await getAuth().getUser(input.uid);
+				return false;
+			} catch (error) {
+				if ((error as { code?: string }).code === "auth/user-not-found")
+					return true;
+				throw error;
+			}
+		}
 		const uid = request.auth?.uid;
 		if (!uid) {
 			throw new HttpsError(
@@ -31,10 +66,19 @@ export const deleteAccount = onCall(
 				"Only a signed-in user can delete their account.",
 			);
 		}
-		const dryRun = (request.data as { dryRun?: unknown } | null)?.dryRun;
+		const dryRun = input?.dryRun;
 		if (typeof dryRun !== "boolean") {
 			throw new HttpsError("invalid-argument", "dryRun must be a boolean.");
 		}
+		if (input?.uid !== undefined && input.uid !== uid)
+			throw new HttpsError(
+				"permission-denied",
+				"The signed-in account changed.",
+			);
+		const receipt =
+			!dryRun && input?.deletionReceipt !== undefined
+				? receiptRef(uid, input.deletionReceipt)
+				: undefined;
 
 		const userRef = db.collection(usersCollection).doc(uid);
 		const membershipQuery = db
@@ -230,6 +274,7 @@ export const deleteAccount = onCall(
 				for (const invite of invites.docs) await invite.ref.delete();
 			}
 			await db.recursiveDelete(userRef);
+			if (receipt) await receipt.set({});
 			try {
 				await getAuth().deleteUser(uid);
 			} catch (error) {

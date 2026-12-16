@@ -5,6 +5,9 @@ const now = 1_800_000_000;
 let members: Record<string, string> | undefined;
 const recursiveDelete = jest.fn<() => Promise<void>>();
 const deleteUser = jest.fn<() => Promise<void>>();
+const getUser = jest.fn<() => Promise<unknown>>();
+const saveReceipt = jest.fn<() => Promise<void>>();
+const readReceipt = jest.fn<() => Promise<{ exists: boolean }>>();
 const write = jest.fn<() => Promise<void>>();
 const homeRef = {
 	collection: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }),
@@ -20,7 +23,10 @@ const userRef = {
 	}),
 };
 const collection = jest.fn((name: string) => ({
-	doc: () => userRef,
+	doc: () =>
+		name === "accountDeletionReceipts"
+			? { set: saveReceipt, get: readReceipt }
+			: userRef,
 	where: () => ({
 		get: async () => ({
 			docs:
@@ -64,7 +70,7 @@ jest.unstable_mockModule("./firestore.js", () => ({
 	maxBatchWrites: 500,
 }));
 jest.unstable_mockModule("firebase-admin/auth", () => ({
-	getAuth: () => ({ deleteUser }),
+	getAuth: () => ({ deleteUser, getUser }),
 }));
 
 const { deleteAccount } = await import("./delete-account.js");
@@ -155,6 +161,24 @@ it("accepts a login exactly five minutes old and deletes Auth last", async () =>
 	expect(recursiveDelete.mock.invocationCallOrder[0]).toBeLessThan(
 		deleteUser.mock.invocationCallOrder[0],
 	);
+});
+
+it("writes proof of intent before deleting Auth and confirms it without a session", async () => {
+	const receipt = "59bd677f-5994-455a-b5fd-490f6d16c6ac";
+	await call({ dryRun: false, uid, deletionReceipt: receipt });
+	expect(saveReceipt).toHaveBeenCalledTimes(1);
+	expect(saveReceipt.mock.invocationCallOrder[0]).toBeLessThan(
+		deleteUser.mock.invocationCallOrder[0],
+	);
+	const check = { uid, checkDeletionReceipt: receipt };
+	readReceipt.mockResolvedValueOnce({ exists: false });
+	await expect(call(check, now, false)).resolves.toBe(false);
+	expect(getUser).not.toHaveBeenCalled();
+	readReceipt.mockResolvedValue({ exists: true });
+	getUser.mockResolvedValueOnce({});
+	await expect(call(check, now, false)).resolves.toBe(false);
+	getUser.mockRejectedValueOnce({ code: "auth/user-not-found" });
+	await expect(call(check, now, false)).resolves.toBe(true);
 });
 
 it("keeps Auth when user-tree deletion fails; a retry finishes", async () => {

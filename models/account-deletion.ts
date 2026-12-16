@@ -1,3 +1,5 @@
+export const accountDeletionKeyPrefix = "account-deletion:";
+
 export interface AccountDeletionPlan {
 	homes: {
 		homeId: string;

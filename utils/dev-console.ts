@@ -17,19 +17,16 @@
  * They matter because the review gate treats the console as a
  * gate. A console that is never quiet teaches the next reviewer, human or agent,
  * to read past it — which is exactly how a real error gets waved through. The
- * gate is 0 errors and 0 warnings, and the only exceptions are a real network
- * cut and a backend the browser cannot reach while it still believes it is
- * online. Firestore's transport warnings stay in both: `net::ERR_INTERNET_DISCONNECTED`
- * is Chrome's own line, unreachable from JavaScript, and the `WebChannelConnection`
- * warning is the same message a genuinely unreachable backend produces, so
- * silencing it hides the only clue in the failure nobody triggered.
+ * gate is 0 errors and 0 warnings. Chrome's `net::ERR_INTERNET_DISCONNECTED`
+ * is unreachable from JavaScript. Firestore's Listen transport warning and
+ * unavailable-backend error are suppressed only when the browser is offline.
  *
  * The obvious danger of a filter is that it hides a real warning that happens to
  * match, so the matching is deliberately narrow:
  *
- * - **`console.warn` only.** Nothing here is ever logged as an error, and an
- *   error is the thing the checklist most needs to keep seeing.
- * - **A literal message or long prefix**, not a keyword or a regular expression.
+ * - **`console.warn`** for the framework warnings; one **`console.error`**
+ *   exception for Firestore, installed after Expo's LogBox.
+ * - **Specific messages**, including the Firestore source and error code.
  * - **Development only.** `__DEV__` is false in an `expo export` bundle, so a
  *   production build never patches `console` at all.
  *
@@ -41,6 +38,7 @@
  */
 
 import { Platform } from "react-native";
+import { isOnline } from "@/hooks/use-online-status";
 
 type KnownWarning = {
 	/** Stable name for the summary line and the tests. */
@@ -123,7 +121,51 @@ export function isKnownFrameworkWarning(
  */
 const PATCHED = Symbol.for("home-backlog.dev-console.patched");
 
-type PatchedWarn = Console["warn"] & { [PATCHED]?: true };
+type PatchedLog = Console["warn"] & { [PATCHED]?: true };
+
+const firestoreSource =
+	/^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] {2}@firebase\/firestore:$/;
+const webChannel = /^Firestore \(\d+\.\d+\.\d+\): WebChannelConnection$/;
+const offlineListenWarning =
+	/^RPC 'Listen' stream 0x[\da-f]+ transport errored\. Name:$/;
+const offlineBackendError =
+	/^Firestore \(\d+\.\d+\.\d+\): Could not reach Cloud Firestore backend\. Connection failed 1 times\. Most recent error: FirebaseError: \[code=unavailable\]: The operation could not be completed\nThis typically indicates that your device does not have a healthy Internet connection at the moment\. The client will operate in offline mode until it is able to successfully connect to the backend\.$/;
+
+function isOfflineFirestoreMessage(
+	source: unknown,
+	message: unknown,
+	pattern: RegExp,
+): boolean {
+	return (
+		typeof source === "string" &&
+		typeof message === "string" &&
+		firestoreSource.test(source) &&
+		pattern.test(message) &&
+		!isOnline()
+	);
+}
+
+export function installOfflineFirestoreErrorFilter(
+	target: Console = console,
+): () => void {
+	if (!__DEV__ || Platform.OS !== "web") return () => {};
+	const original = target.error as PatchedLog;
+	if (original[PATCHED]) return () => {};
+
+	const filtered: PatchedLog = (...args: unknown[]) => {
+		if (
+			args.length === 2 &&
+			isOfflineFirestoreMessage(args[0], args[1], offlineBackendError)
+		)
+			return;
+		original.apply(target, args);
+	};
+	filtered[PATCHED] = true;
+	target.error = filtered;
+	return () => {
+		target.error = original;
+	};
+}
 
 /**
  * Replace `console.warn` so the known framework warnings do not reach it.
@@ -147,12 +189,22 @@ export function installDevConsoleFilter(
 ): () => void {
 	if (!__DEV__) return () => {};
 
-	const original = target.warn as PatchedWarn;
+	const original = target.warn as PatchedLog;
 	if (original[PATCHED]) return () => {};
 
 	let announced = false;
 
-	const filtered: PatchedWarn = (...args: unknown[]) => {
+	const filtered: PatchedLog = (...args: unknown[]) => {
+		if (
+			args.length === 6 &&
+			typeof args[2] === "string" &&
+			offlineListenWarning.test(args[2]) &&
+			args[3] === undefined &&
+			args[4] === "Message:" &&
+			args[5] === undefined &&
+			isOfflineFirestoreMessage(args[0], args[1], webChannel)
+		)
+			return;
 		if (isKnownFrameworkWarning(args, warnings)) {
 			if (!announced) {
 				announced = true;

@@ -20,7 +20,9 @@ import { type AuthErrorKey, mapAuthError } from "@/auth/errors";
 import { consumeRedirectResult } from "@/auth/redirect";
 import { SplashScreen } from "@/components/ui/SplashScreen";
 import { auth } from "@/config/firebase";
+import { resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData } from "@/data/device-data";
+import { isOnline } from "@/hooks/use-online-status";
 import { useAppTheme } from "@/theme";
 import { space, touchTarget } from "@/theme/tokens";
 import { markLaunch } from "@/utils/launch-timing";
@@ -37,7 +39,7 @@ interface AuthContextType {
 	dismissRedirectError: () => void;
 	/** Exchanges a Google ID token for a Firebase session (native flow). */
 	signInWithGoogle: (idToken: string) => Promise<void>;
-	signOut: (destination?: string) => Promise<void>;
+	signOut: (destination?: string, deletedUid?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -60,13 +62,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	const [redirectError, setRedirectError] = useState<AuthErrorKey | null>(null);
 	const [cleanup, setCleanup] = useState<{
 		destination?: string;
+		deletedUid?: string;
 		resolve: () => void;
 		reject: (reason: unknown) => void;
 	} | null>(null);
 
 	useEffect(() => {
 		if (!cleanup) return;
-		void clearDeviceData(cleanup.destination).then(
+		void clearDeviceData(cleanup.destination, cleanup.deletedUid).then(
 			() => {
 				setCleanup(null);
 				cleanup.resolve();
@@ -80,10 +83,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	}, [cleanup]);
 
 	useEffect(() => {
-		return onAuthStateChanged(auth, (nextUser) => {
+		const browser =
+			Platform.OS === "web" && typeof window !== "undefined"
+				? window
+				: undefined;
+		const resume = () => {
+			if (browser && isOnline()) void resumeAccountDeletion().catch(() => {});
+		};
+		const stop = onAuthStateChanged(auth, (nextUser) => {
 			setUser(nextUser);
 			setSessionResolved(true);
+			resume();
 		});
+		browser?.addEventListener("online", resume);
+		browser?.addEventListener("focus", resume);
+		return () => {
+			stop();
+			browser?.removeEventListener("online", resume);
+			browser?.removeEventListener("focus", resume);
+		};
 	}, []);
 
 	// Coming back from Google, `onAuthStateChanged` can report "no user" before
@@ -129,9 +147,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	const signOut = useCallback(
-		(destination?: string) =>
+		(destination?: string, deletedUid?: string) =>
 			new Promise<void>((resolve, reject) => {
-				setCleanup({ resolve, reject, destination });
+				setCleanup({ resolve, reject, destination, deletedUid });
 			}),
 		[],
 	);

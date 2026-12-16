@@ -157,6 +157,14 @@ function expectTextContrast(textColor: string, surfaceColor: string) {
 	).toBeGreaterThanOrEqual(onFloor);
 }
 
+it.each([lightTheme, darkTheme])(
+	"keeps waiting and failed tile captions readable in $dark mode",
+	({ colors }) => {
+		expectTextContrast(colors.onTileCaption, colors.tileCaption);
+		expectTextContrast(colors.onError, colors.error);
+	},
+);
+
 describe("light text roles against every surface", () => {
 	it.each(
 		lightTextRoles.flatMap(([role, textColor]) =>

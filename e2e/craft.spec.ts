@@ -1244,6 +1244,7 @@ test("desktop navigation holds only labelled pills with visible keyboard focus a
 
 test("21: at 320px app bars, tabs, list rows, attachment sorting and the locations toolbar stay readable, in this locale", async ({
 	page,
+	context,
 }, testInfo) => {
 	test.skip(
 		page.viewportSize()?.width !== VIEWPORTS.phone.width,
@@ -1368,6 +1369,20 @@ test("21: at 320px app bars, tabs, list rows, attachment sorting and the locatio
 	await page.goto(`/projects/${id}/details`);
 	await page.getByText(SEEDED_PROJECT).first().waitFor();
 	await checkScreen(copy.detail.title, true);
+	const dropZone = page.getByRole("button", {
+		name: copy.detail.attachmentsChooseFiles,
+	});
+	await expect(dropZone).toBeVisible();
+	await context.setOffline(true);
+	try {
+		await expect(
+			dropZone.getByText(copy.detail.attachmentsOffline),
+		).toBeVisible();
+		await expect(dropZone).toBeEnabled();
+		await checkText(dropZone);
+	} finally {
+		await context.setOffline(false);
+	}
 
 	await page.goto("/homes");
 	await page

@@ -32,6 +32,13 @@ jest.mock("@/contexts/OutboxContext", () => ({
 		undo: jest.fn(),
 	}),
 }));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => ({
+		waitingFor: () => [],
+		failedFor: () => [],
+		countForUser: () => 0,
+	}),
+}));
 jest.mock("@/data/outbox-store", () => ({
 	intentMetadata: jest.fn(() => ({ id: "intent-1" })),
 }));

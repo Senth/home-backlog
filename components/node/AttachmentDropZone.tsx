@@ -12,29 +12,25 @@ import { border, icon, radius, space, touchTarget } from "@/theme/tokens";
 export function AttachmentDropZone({
 	size,
 	phase,
-	state,
+	online,
 	onPress,
 }: {
 	size: "large" | "slim";
 	phase: DropPhase;
-	state: "ready" | "offline";
+	online: boolean;
 	onPress: () => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const theme = useAppTheme();
-	const active = state !== "offline";
-	const over = active && phase === "over";
-	const armed = active && phase === "armed";
+	const over = phase === "over";
+	const armed = phase === "armed";
 	const leadColor = over
 		? theme.colors.onPrimaryContainer
-		: active
-			? theme.colors.onSurface
-			: theme.colors.onSurfaceDisabled;
+		: theme.colors.onSurface;
 	return (
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={t("detail.attachmentsChooseFiles")}
-			disabled={!active}
 			onPress={onPress}
 			style={{
 				minHeight: touchTarget,
@@ -48,7 +44,6 @@ export function AttachmentDropZone({
 						? theme.colors.boardColumn
 						: undefined,
 				padding: size === "large" ? space.lg : space.sm,
-				...(active ? {} : { backgroundColor: theme.colors.surfaceDisabled }),
 			}}
 		>
 			<View
@@ -60,14 +55,12 @@ export function AttachmentDropZone({
 				}}
 			>
 				<Icon
-					source={state === "offline" ? "cloud-off-outline" : "tray-arrow-up"}
+					source="tray-arrow-up"
 					size={icon.md}
 					color={
 						over
 							? theme.colors.onPrimaryContainer
-							: active
-								? theme.colors.onSurfaceVariant
-								: theme.colors.onSurfaceDisabled
+							: theme.colors.onSurfaceVariant
 					}
 				/>
 				<View
@@ -85,9 +78,7 @@ export function AttachmentDropZone({
 							textAlign: size === "large" ? "center" : "left",
 						}}
 					>
-						{state === "offline" ? (
-							t("detail.attachmentsOffline")
-						) : over ? (
+						{over ? (
 							t("detail.attachmentsDropOver")
 						) : armed ? (
 							t("detail.attachmentsDropArmed")
@@ -112,15 +103,15 @@ export function AttachmentDropZone({
 					<Text
 						variant="bodySmall"
 						style={{
-							color: active
-								? theme.colors.onSurfaceVariant
-								: theme.colors.onSurfaceDisabled,
+							color: theme.colors.onSurfaceVariant,
 							textAlign: size === "large" ? "center" : "left",
 						}}
 					>
-						{t("detail.attachmentsLimits", {
-							limit: formatBytes(maxAttachmentBytes, i18n.language),
-						})}
+						{online
+							? t("detail.attachmentsLimits", {
+									limit: formatBytes(maxAttachmentBytes, i18n.language),
+								})
+							: t("detail.attachmentsOffline")}
 					</Text>
 				</View>
 			</View>

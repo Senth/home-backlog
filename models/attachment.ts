@@ -29,7 +29,6 @@ export const allowedContentTypes = [
 /** The `accept` the file picker is opened with — the same list, spelled for it. */
 export const attachmentAccept = allowedContentTypes.join(",");
 
-/** Why `uploadAttachment` refused a file, before anything was sent. */
 export type AttachmentRefusal = "attachment-type" | "attachment-too-large";
 
 /**
@@ -71,6 +70,7 @@ export type AttachmentErrorKey =
 	| "detail.attachmentsRefused"
 	| "detail.attachmentsStalled"
 	| "detail.attachmentsUnreadable"
+	| "detail.attachmentsNodeGone"
 	| "detail.attachmentsFailed";
 
 export type AttachmentUploadProgress =
@@ -84,6 +84,7 @@ export function attachmentErrorKey(reason: unknown): AttachmentErrorKey {
 	if (code === "attachment-quota") return "detail.attachmentsQuota";
 	if (code === "attachment-stalled") return "detail.attachmentsStalled";
 	if (code === "attachment-unreadable") return "detail.attachmentsUnreadable";
+	if (code === "attachment-node-gone") return "detail.attachmentsNodeGone";
 	if (code === "storage/unauthorized" || code === "storage/unauthenticated")
 		return "detail.attachmentsRefused";
 	return "detail.attachmentsFailed";

@@ -15,7 +15,7 @@ import "@/i18n";
 
 const mockReplace = jest.fn();
 const mockSignOut = jest.fn();
-const mockUser = {};
+const mockUser = { uid: "deleted-user" };
 let mockOnline = true;
 
 jest.mock("expo-router", () => ({
@@ -127,7 +127,7 @@ it("waits for confirmation, keeps progress visible, then clears the device and l
 	expect(mockSignOut).not.toHaveBeenCalled();
 	await act(async () => finish(plan));
 	await waitFor(() =>
-		expect(mockSignOut).toHaveBeenCalledWith("/login?deleted=1"),
+		expect(mockSignOut).toHaveBeenCalledWith("/login?deleted=1", mockUser.uid),
 	);
 	expect(mockReplace).toHaveBeenCalledWith("/login?deleted=1");
 });
