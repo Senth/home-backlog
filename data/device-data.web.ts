@@ -3,6 +3,7 @@ import { signOut } from "firebase/auth";
 import { clearIndexedDbPersistence, terminate } from "firebase/firestore";
 import { auth, db } from "@/config/firebase";
 import * as uploads from "@/data/upload-queue-store";
+import { accountDeletionKeyPrefix } from "@/models/account-deletion";
 import { uploadQueueKey } from "@/models/upload-queue";
 
 export async function purgeDeletedAccountUploads(uid: string): Promise<void> {
@@ -19,7 +20,10 @@ export async function clearDeviceData(
 	deletedUid?: string,
 ): Promise<void> {
 	if (deletedUid) await purgeDeletedAccountUploads(deletedUid);
-	await AsyncStorage.clear();
+	const keys = await AsyncStorage.getAllKeys();
+	await AsyncStorage.removeMany(
+		keys.filter((key) => !key.startsWith(accountDeletionKeyPrefix)),
+	);
 	await terminate(db);
 	await clearIndexedDbPersistence(db);
 	await signOut(auth);

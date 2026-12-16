@@ -7,7 +7,10 @@ import {
 	cancelAccountDeletion,
 	pendingAccountDeletions,
 } from "@/data/upload-queue-store";
-import type { AccountDeletionPlan } from "@/models/account-deletion";
+import {
+	type AccountDeletionPlan,
+	accountDeletionKeyPrefix,
+} from "@/models/account-deletion";
 
 export function deleteAccount(dryRun: true): Promise<AccountDeletionPlan>;
 export function deleteAccount(
@@ -27,8 +30,10 @@ export async function deleteAccount(
 		AccountDeletionPlan
 	>(functions, "deleteAccount", { timeout: 540_000 });
 	if (dryRun || !uid) return (await call({ dryRun })).data;
-	return withOutboxLock(`account-deletion:${uid}`, async () => {
-		const { receipt, fresh } = await beginAccountDeletion(uid);
+	return withOutboxLock(`${accountDeletionKeyPrefix}${uid}`, async () => {
+		const intent = await beginAccountDeletion(uid);
+		if (!intent) return (await call({ dryRun, uid })).data;
+		const { receipt, fresh } = intent;
 		try {
 			return (await call({ dryRun, uid, deletionReceipt: receipt })).data;
 		} catch (reason) {

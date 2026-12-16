@@ -211,26 +211,35 @@ function objectsFor(item: QueuedUpload) {
 		: [original];
 }
 
+const landedReservationMs = 30_000;
+type LandedReservation = { size: number; expiresAt: number };
+
 const homeReservations = new Map<
 	string,
 	{
 		baseline: number;
 		reserved: number;
-		landed: Map<string, number>;
+		landed: Map<string, LandedReservation>;
 	}
 >();
 
-function reserveBytes(homeId: string, bytes: number, needed: number) {
+function reserveBytes(
+	homeId: string,
+	bytes: number,
+	needed: number,
+	readStartedAt: number,
+) {
 	const reservation = homeReservations.get(homeId) ?? {
 		baseline: bytes,
 		reserved: 0,
-		landed: new Map<string, number>(),
+		landed: new Map<string, LandedReservation>(),
 	};
 	reservation.baseline = Math.min(reservation.baseline, bytes);
-	const landed = Array.from(reservation.landed.values()).reduce(
-		(total, size) => total + size,
-		0,
-	);
+	let landed = 0;
+	for (const [path, { size, expiresAt }] of reservation.landed) {
+		if (expiresAt <= readStartedAt) reservation.landed.delete(path);
+		else landed += size;
+	}
 	if (!reservation.reserved && bytes >= reservation.baseline + landed) {
 		reservation.landed.clear();
 		reservation.baseline = bytes;
@@ -366,9 +375,10 @@ export async function sendPreparedAttachment(
 	const needed = missing.reduce((bytes, { blob }) => bytes + blob.size, 0);
 	let reservation: ReturnType<typeof reserveBytes> | undefined;
 	if (missing.length > 0) {
+		const readStartedAt = Date.now();
 		const bytes = await readHomeAttachmentBytes(homeId);
 		try {
-			reservation = reserveBytes(homeId, bytes, needed);
+			reservation = reserveBytes(homeId, bytes, needed, readStartedAt);
 		} catch (reason) {
 			if (errorCode(reason) === "attachment-quota")
 				await rollback(homeId, uploaded, checkpoint, true);
@@ -412,7 +422,10 @@ export async function sendPreparedAttachment(
 			]);
 			uploaded.push(path);
 			if (reservation && blob.size) {
-				reservation.landed.set(path, blob.size);
+				reservation.landed.set(path, {
+					size: blob.size,
+					expiresAt: Date.now() + landedReservationMs,
+				});
 				reservation.reserved -= blob.size;
 				reserved -= blob.size;
 			}

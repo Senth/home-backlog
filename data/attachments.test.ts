@@ -222,6 +222,42 @@ describe("attachment quota", () => {
 			getDoc.mockResolvedValue({ get: () => 0 });
 		}
 	});
+
+	it("rechecks quota and releases landed bytes when a deletion masks their counter increase", async () => {
+		const item = async (id: string, size: number) => ({
+			...queued(
+				await prepareAttachment(
+					aFile({
+						contentType: "text/plain",
+						blob: new Blob([new ArrayBuffer(size)]),
+					}),
+				),
+				id,
+			),
+			homeId: "offset-counter",
+		});
+		const first = await item("first", 80);
+		const second = await item("second", 50);
+		const now = jest.spyOn(Date, "now").mockReturnValue(0);
+		try {
+			getDoc.mockResolvedValue({ get: () => homeAttachmentCeiling - 100 });
+			await sendQueued(first, checkpoint);
+
+			getDoc.mockResolvedValue({ get: () => homeAttachmentCeiling - 90 });
+			await expect(sendQueued(second, checkpoint)).rejects.toMatchObject({
+				code: "attachment-stalled",
+			});
+			expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
+
+			now.mockReturnValue(30_000);
+			await expect(sendQueued(second, checkpoint)).resolves.toMatchObject({
+				id: second.id,
+			});
+			expect(getDoc).toHaveBeenCalledTimes(3);
+		} finally {
+			now.mockRestore();
+		}
+	});
 });
 
 describe("prepareAttachment refusals", () => {

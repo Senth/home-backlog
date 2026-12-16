@@ -1,3 +1,4 @@
+import { accountDeletionKeyPrefix } from "@/models/account-deletion";
 import type { QueuedUpload } from "@/models/upload-queue";
 
 const databaseName = "hb-upload-queue";
@@ -26,6 +27,11 @@ function openDatabase(): Promise<IDBDatabase> {
 	if (databasePromise) return databasePromise;
 	const opening = new Promise<IDBDatabase>((resolve, reject) => {
 		const request = indexedDB.open(databaseName, 2);
+		let blocked = false;
+		request.onblocked = () => {
+			blocked = true;
+			reject(new Error("IndexedDB upload store is blocked"));
+		};
 		request.onupgradeneeded = () => {
 			const database = request.result;
 			if (!database.objectStoreNames.contains(storeName)) {
@@ -36,6 +42,10 @@ function openDatabase(): Promise<IDBDatabase> {
 		};
 		request.onsuccess = () => {
 			const database = request.result;
+			if (blocked) {
+				database.close();
+				return;
+			}
 			database.onversionchange = () => {
 				database.close();
 				databasePromise = undefined;
@@ -113,9 +123,44 @@ export function listByUid(uid: string): Promise<QueuedUpload[]> {
 	);
 }
 
-export function beginAccountDeletion(
+function deletionStorage(): Storage | undefined {
+	try {
+		return window.localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+async function deletionDatabaseStatus() {
+	try {
+		if (typeof indexedDB === "undefined") return "absent";
+		await openDatabase();
+		return "ready";
+	} catch {
+		const databases = await Promise.resolve()
+			.then(() => indexedDB.databases?.())
+			.catch(() => undefined);
+		return databases?.every(({ name }) => name !== databaseName)
+			? "absent"
+			: "unavailable";
+	}
+}
+
+export async function beginAccountDeletion(
 	uid: string,
-): Promise<{ receipt: string; fresh: boolean }> {
+): Promise<{ receipt: string; fresh: boolean } | undefined> {
+	const key = `${accountDeletionKeyPrefix}${uid}`;
+	const fallback = deletionStorage();
+	const saved = fallback?.getItem(key);
+	if (saved) return { receipt: saved, fresh: false };
+	const status = await deletionDatabaseStatus();
+	if (status === "absent") return;
+	if (status === "unavailable") {
+		if (!fallback) throw new Error("Could not save an account deletion intent");
+		const receipt = crypto.randomUUID();
+		fallback.setItem(key, receipt);
+		return { receipt, fresh: true };
+	}
 	return transact(deletionStore, "readwrite", async (transaction) => {
 		const store = transaction.objectStore(deletionStore);
 		const deletion: Deletion | undefined = await resultOf(store.get(uid));
@@ -129,10 +174,16 @@ export function beginAccountDeletion(
 	});
 }
 
-export function cancelAccountDeletion(
+export async function cancelAccountDeletion(
 	uid: string,
 	receipt: string,
 ): Promise<void> {
+	const key = `${accountDeletionKeyPrefix}${uid}`;
+	const fallback = deletionStorage();
+	if (fallback?.getItem(key) === receipt) {
+		fallback.removeItem(key);
+		return;
+	}
 	return transact(deletionStore, "readwrite", async (transaction) => {
 		const store = transaction.objectStore(deletionStore);
 		const deletion: Deletion | undefined = await resultOf(store.get(uid));
@@ -143,18 +194,41 @@ export function cancelAccountDeletion(
 export async function pendingAccountDeletions(): Promise<
 	{ uid: string; receipt: string }[]
 > {
+	if ((await deletionDatabaseStatus()) !== "ready") return [];
 	const deletions: Deletion[] = await transact(
 		deletionStore,
 		"readonly",
 		(transaction) => resultOf(transaction.objectStore(deletionStore).getAll()),
 	);
+	const fallback = deletionStorage();
+	if (fallback) {
+		for (let index = 0; index < fallback.length; index += 1) {
+			const key = fallback.key(index);
+			if (!key?.startsWith(accountDeletionKeyPrefix)) continue;
+			const receipt = fallback.getItem(key);
+			if (receipt) {
+				deletions.push({
+					uid: key.slice(accountDeletionKeyPrefix.length),
+					receipt,
+				});
+			}
+		}
+	}
 	return deletions.flatMap(({ uid, receipt }) =>
 		receipt ? [{ uid, receipt }] : [],
 	);
 }
 
-export function purgeDeletedUploads(uid: string): Promise<void> {
-	return transact(
+export async function purgeDeletedUploads(uid: string): Promise<void> {
+	const key = `${accountDeletionKeyPrefix}${uid}`;
+	const fallback = deletionStorage();
+	const status = await deletionDatabaseStatus();
+	if (status === "absent") return;
+	if (status === "unavailable") {
+		if (fallback?.getItem(key)) return;
+		throw new Error("Could not purge the account's upload queue");
+	}
+	await transact(
 		[storeName, deletionStore],
 		"readwrite",
 		async (transaction) => {
@@ -166,4 +240,5 @@ export function purgeDeletedUploads(uid: string): Promise<void> {
 			]);
 		},
 	);
+	fallback?.removeItem(key);
 }

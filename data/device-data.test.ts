@@ -10,6 +10,8 @@ import type { QueuedUpload } from "@/models/upload-queue";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
 	clear: jest.fn(),
+	getAllKeys: jest.fn(),
+	removeMany: jest.fn(),
 }));
 jest.mock("firebase/auth", () => ({ signOut: jest.fn() }));
 jest.mock("firebase/firestore", () => ({
@@ -27,6 +29,7 @@ const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 
 beforeEach(() => {
 	jest.resetAllMocks();
+	jest.mocked(AsyncStorage.getAllKeys).mockResolvedValue(["active-home"]);
 	jest
 		.requireMock("firebase/functions")
 		.httpsCallable.mockReturnValue(mockCall);
@@ -46,7 +49,7 @@ afterEach(() => {
 
 it("clears storage, terminates and erases Firestore, signs out, then reloads login", async () => {
 	const calls: string[] = [];
-	jest.mocked(AsyncStorage.clear).mockImplementation(async () => {
+	jest.mocked(AsyncStorage.removeMany).mockImplementation(async () => {
 		calls.push("storage");
 	});
 	jest.mocked(terminate).mockImplementation(async () => {
@@ -63,21 +66,24 @@ it("clears storage, terminates and erases Firestore, signs out, then reloads log
 	await clearDeviceData();
 
 	expect(calls).toEqual(["storage", "terminate", "cache", "signOut", "reload"]);
+	expect(AsyncStorage.removeMany).toHaveBeenCalledWith(["active-home"]);
 	expect(terminate).toHaveBeenCalledWith(db);
 	expect(clearIndexedDbPersistence).toHaveBeenCalledWith(db);
 	expect(signOut).toHaveBeenCalledWith(auth);
 	expect(replace).toHaveBeenCalledWith("/login");
 });
 
-it.each([AsyncStorage.clear, terminate, clearIndexedDbPersistence, signOut])(
-	"propagates cleanup failure without reloading",
-	async (step) => {
-		const failure = new Error("cleanup failed");
-		jest.mocked(step).mockRejectedValueOnce(failure);
-		await expect(clearDeviceData()).rejects.toBe(failure);
-		expect(replace).not.toHaveBeenCalled();
-	},
-);
+it.each([
+	AsyncStorage.removeMany,
+	terminate,
+	clearIndexedDbPersistence,
+	signOut,
+])("propagates cleanup failure without reloading", async (step) => {
+	const failure = new Error("cleanup failed");
+	jest.mocked(step).mockRejectedValueOnce(failure);
+	await expect(clearDeviceData()).rejects.toBe(failure);
+	expect(replace).not.toHaveBeenCalled();
+});
 
 it("preserves the deletion notice across the clean login reload", async () => {
 	await clearDeviceData("/login?deleted=1");
