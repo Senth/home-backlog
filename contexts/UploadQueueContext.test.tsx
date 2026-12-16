@@ -203,6 +203,30 @@ it("honors the persisted backoff when a sibling tab opens", async () => {
 	expect(stored.size).toBe(0);
 });
 
+it("reopens a deleted card's old failed row to finish its persisted cleanup", async () => {
+	online = true;
+	stored.set(queued.id, {
+		...queued,
+		status: "failed",
+		failureKey: "detail.attachmentsNodeGone",
+		storageStarted: true,
+		cleanupPaths: ["homes/huset/nodes/garage/upload"],
+	});
+	send.mockImplementation(async (_item, checkpoint) => {
+		await checkpoint({ cleanupPaths: [] });
+		throw { code: "attachment-node-gone" };
+	});
+	await open();
+	await waitFor(() =>
+		expect(stored.get(queued.id)).toMatchObject({
+			status: "failed",
+			cleanupPaths: [],
+			storageStarted: false,
+		}),
+	);
+	expect(send).toHaveBeenCalledTimes(1);
+});
+
 it("refreshes the sibling queue on enqueue and removal, scoped to the uid", async () => {
 	const first = await open();
 	const sibling = await open();

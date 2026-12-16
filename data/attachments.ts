@@ -1,8 +1,8 @@
-import type { DocumentData, Query } from "firebase/firestore";
+import type { DocumentData, DocumentSnapshot, Query } from "firebase/firestore";
 import {
 	arrayUnion,
 	doc,
-	getDoc,
+	getDocFromCache,
 	getDocFromServer,
 	query,
 	runTransaction,
@@ -72,7 +72,10 @@ async function bounded<T>(step: string, work: Promise<T>): Promise<T> {
 }
 
 export async function readHomeAttachmentBytes(homeId: string): Promise<number> {
-	const home = await bounded("quota", getDoc(doc(db, "homes", homeId)));
+	const home = await bounded(
+		"quota",
+		getDocFromServer(doc(db, "homes", homeId)),
+	);
 	const bytes = home.get("attachmentBytes");
 	return typeof bytes === "number" ? bytes : 0;
 }
@@ -145,31 +148,40 @@ function errorCode(reason: unknown): string | undefined {
 	return (reason as { code?: string } | null)?.code;
 }
 
-async function dropObject(path: string): Promise<void> {
+async function dropObject(homeId: string, path: string): Promise<void> {
 	try {
 		await deleteObject(ref(storage, path));
 	} catch (reason) {
 		if (errorCode(reason) !== "storage/object-not-found") throw reason;
 	}
+	homeReservations.get(homeId)?.landed.delete(path);
 }
 
 type Checkpoint = (
-	changes: Pick<QueuedUpload, "storageStarted" | "cleanupPaths">,
+	changes: Pick<
+		QueuedUpload,
+		"storageStarted" | "commitPending" | "cleanupPaths"
+	>,
 ) => Promise<void>;
 
 async function rollback(
+	homeId: string,
 	paths: readonly string[],
 	checkpoint: Checkpoint,
-): Promise<boolean> {
-	if (!paths.length) return true;
-	await checkpoint({ cleanupPaths: paths });
+	onlyThesePaths = false,
+): Promise<void> {
+	if (!paths.length && !onlyThesePaths) return;
+	const settled = onlyThesePaths
+		? { storageStarted: false, commitPending: false }
+		: {};
+	await checkpoint({ ...settled, cleanupPaths: paths });
 	const outcomes = await Promise.allSettled(
 		paths.map((path) =>
 			bounded(
 				"cleanup",
 				withOutboxLock(
 					`upload-cleanup:${path}`,
-					() => dropObject(path),
+					() => dropObject(homeId, path),
 					async () => {
 						throw refused("attachment-stalled");
 					},
@@ -181,7 +193,7 @@ async function rollback(
 		(_, index) => outcomes[index].status === "rejected",
 	);
 	await checkpoint({ cleanupPaths: remaining });
-	return remaining.length === 0;
+	if (remaining.length) throw refused("attachment-stalled");
 }
 
 function objectsFor(item: QueuedUpload) {
@@ -199,42 +211,116 @@ function objectsFor(item: QueuedUpload) {
 		: [original];
 }
 
-const reservedBytes = new Map<string, number>();
+const homeReservations = new Map<
+	string,
+	{
+		baseline: number;
+		reserved: number;
+		landed: Map<string, number>;
+	}
+>();
+
+function reserveBytes(homeId: string, bytes: number, needed: number) {
+	const reservation = homeReservations.get(homeId) ?? {
+		baseline: bytes,
+		reserved: 0,
+		landed: new Map<string, number>(),
+	};
+	reservation.baseline = Math.min(reservation.baseline, bytes);
+	const landed = Array.from(reservation.landed.values()).reduce(
+		(total, size) => total + size,
+		0,
+	);
+	if (!reservation.reserved && bytes >= reservation.baseline + landed) {
+		reservation.landed.clear();
+		reservation.baseline = bytes;
+	}
+	const allocated = reservation.landed.size
+		? Math.max(bytes, reservation.baseline + landed)
+		: bytes;
+	if (bytes >= homeAttachmentCeiling || bytes + needed > homeAttachmentCeiling)
+		throw refused("attachment-quota");
+	if (allocated + reservation.reserved + needed > homeAttachmentCeiling)
+		throw refused("attachment-stalled");
+	reservation.reserved += needed;
+	homeReservations.set(homeId, reservation);
+	return reservation;
+}
 
 function commitKey(item: QueuedUpload): string {
 	return `upload-commit:${item.id}`;
 }
 
-function reconcile(item: QueuedUpload) {
+function commitUncertain(item: QueuedUpload) {
+	return (
+		item.commitPending ?? (item.storageStarted && !item.cleanupPaths?.length)
+	);
+}
+
+function inspectCard(item: QueuedUpload, snapshot: DocumentSnapshot) {
+	return snapshot.exists()
+		? {
+				exists: true,
+				entry: toNode(snapshot).attachments.find(({ id }) => id === item.id),
+			}
+		: { exists: false };
+}
+
+async function reconcile(item: QueuedUpload) {
+	const reference = nodeRef(item.homeId, item.nodeId);
 	const read = async () => {
-		const snapshot = await bounded(
-			"card read",
-			getDocFromServer(nodeRef(item.homeId, item.nodeId)),
-		);
-		return snapshot.exists()
-			? {
-					exists: true,
-					entry: toNode(snapshot).attachments.find(({ id }) => id === item.id),
-				}
-			: { exists: false };
+		const snapshot = await bounded("card read", getDocFromServer(reference));
+		return inspectCard(item, snapshot);
 	};
-	return withOutboxLock(commitKey(item), read, async () => {
-		const result = await read();
-		if (result.exists && !result.entry) throw refused("attachment-stalled");
-		return result;
-	});
+	if (!commitUncertain(item)) return read();
+	return withOutboxLock(
+		commitKey(item),
+		async () => {
+			const result = await read();
+			if (result.entry) return result;
+			return bounded(
+				"commit fence",
+				runTransaction(db, async (transaction) => {
+					const current = inspectCard(item, await transaction.get(reference));
+					if (current.exists && !current.entry) {
+						transaction.update(reference, { updatedAt: serverTimestamp() });
+					}
+					return current;
+				}),
+			);
+		},
+		async () => {
+			const result = await read();
+			if (!result.entry) throw refused("attachment-stalled");
+			return result;
+		},
+	);
 }
 
 export async function removeQueuedAttachment(
 	item: QueuedUpload,
 	checkpoint: Checkpoint,
 ): Promise<void> {
-	let paths = item.cleanupPaths ?? [];
-	if (!paths.length && item.storageStarted) {
-		if ((await reconcile(item)).entry) return;
-		paths = objectsFor(item).map(({ path }) => path);
-	}
-	if (!(await rollback(paths, checkpoint))) throw refused("attachment-stalled");
+	if (commitUncertain(item) && (await reconcile(item)).entry) return;
+	const paths = item.storageStarted
+		? objectsFor(item).map(({ path }) => path)
+		: (item.cleanupPaths ?? []);
+	await rollback(item.homeId, paths, checkpoint, paths.length > 0);
+}
+
+async function waitForPendingCard(reference: ReturnType<typeof nodeRef>) {
+	const cached = await bounded("card cache", getDocFromCache(reference)).catch(
+		(reason) => {
+			if (errorCode(reason) !== "unavailable") throw reason;
+			return undefined;
+		},
+	);
+	if (
+		cached?.exists() &&
+		cached.metadata.hasPendingWrites &&
+		cached.get("createdAt") == null
+	)
+		throw refused("attachment-stalled");
 }
 
 export async function sendPreparedAttachment(
@@ -243,24 +329,24 @@ export async function sendPreparedAttachment(
 	onProgress?: (progress: AttachmentUploadProgress) => void,
 ): Promise<Attachment> {
 	const { homeId, nodeId, uid, id, name, contentType, size, thumb } = item;
+	const reference = nodeRef(homeId, nodeId);
+	await waitForPendingCard(reference);
 	const { exists, entry: committed } = await reconcile(item);
 	if (committed) return committed;
 
 	const objects = objectsFor(item);
 	if (!exists) {
 		await rollback(
-			item.cleanupPaths?.length
-				? item.cleanupPaths
-				: item.storageStarted
-					? objects.map(({ path }) => path)
-					: [],
+			homeId,
+			item.storageStarted
+				? objects.map(({ path }) => path)
+				: (item.cleanupPaths ?? []),
 			checkpoint,
+			true,
 		);
 		throw refused("attachment-node-gone");
 	}
-	if (!(await rollback(item.cleanupPaths ?? [], checkpoint))) {
-		throw refused("attachment-stalled");
-	}
+	await rollback(homeId, item.cleanupPaths ?? [], checkpoint);
 
 	const missing = [];
 	const uploaded: string[] = [];
@@ -278,21 +364,19 @@ export async function sendPreparedAttachment(
 	}
 
 	const needed = missing.reduce((bytes, { blob }) => bytes + blob.size, 0);
+	let reservation: ReturnType<typeof reserveBytes> | undefined;
 	if (missing.length > 0) {
 		const bytes = await readHomeAttachmentBytes(homeId);
-		if (
-			bytes >= homeAttachmentCeiling ||
-			bytes + needed > homeAttachmentCeiling
-		) {
-			await rollback(uploaded, checkpoint);
-			throw refused("attachment-quota");
+		try {
+			reservation = reserveBytes(homeId, bytes, needed);
+		} catch (reason) {
+			if (errorCode(reason) === "attachment-quota")
+				await rollback(homeId, uploaded, checkpoint, true);
+			throw reason;
 		}
-		const reserved = reservedBytes.get(homeId) ?? 0;
-		if (bytes + reserved + needed > homeAttachmentCeiling)
-			throw refused("attachment-stalled");
-		if (needed > 0) reservedBytes.set(homeId, reserved + needed);
 	}
 
+	let reserved = needed;
 	const upload = async ({ path, blob, step }: (typeof objects)[number]) => {
 		const task = uploadBytesResumable(ref(storage, path), blob, {
 			customMetadata: { uploadedBy: uid },
@@ -327,6 +411,11 @@ export async function sendPreparedAttachment(
 				}),
 			]);
 			uploaded.push(path);
+			if (reservation && blob.size) {
+				reservation.landed.set(path, blob.size);
+				reservation.reserved -= blob.size;
+				reserved -= blob.size;
+			}
 		} finally {
 			clearTimeout(timer);
 			unsubscribe();
@@ -347,18 +436,11 @@ export async function sendPreparedAttachment(
 	let committing = false;
 	let writeStarted = false;
 	let expireUnwritten: (() => void) | undefined;
-	const releaseReservation = () => {
-		if (!needed) return;
-		const remaining = (reservedBytes.get(homeId) ?? 0) - needed;
-		if (remaining > 0) reservedBytes.set(homeId, remaining);
-		else reservedBytes.delete(homeId);
-	};
 	try {
 		if (missing.length && !item.storageStarted) {
-			await checkpoint({ storageStarted: true });
+			await checkpoint({ storageStarted: true, commitPending: false });
 		}
 		for (const object of missing) await upload(object);
-		const reference = nodeRef(homeId, nodeId);
 		committing = true;
 		const commit = withOutboxLock(
 			commitKey(item),
@@ -370,23 +452,32 @@ export async function sendPreparedAttachment(
 					};
 				});
 				const writing = Promise.resolve().then(() =>
-					runTransaction(db, async (transaction) => {
-						const snapshot = await transaction.get(reference);
-						if (expired) throw refused("attachment-stalled");
-						if (!snapshot.exists()) throw refused("attachment-node-gone");
-						const { attachments } = toNode(snapshot);
-						const existing = attachments.find(
-							(attachment) => attachment.id === id,
-						);
-						if (existing) return existing;
-						writeStarted = true;
-						transaction.update(reference, {
-							attachments: arrayUnion(entry),
-							attachmentCount: attachments.length + 1,
-							updatedAt: serverTimestamp(),
-						});
-						return entry;
-					}),
+					runTransaction(
+						db,
+						async (transaction) => {
+							const snapshot = await transaction.get(reference);
+							if (expired) throw refused("attachment-stalled");
+							if (!snapshot.exists()) {
+								await waitForPendingCard(reference);
+								throw refused("attachment-node-gone");
+							}
+							const { attachments } = toNode(snapshot);
+							const existing = attachments.find(
+								(attachment) => attachment.id === id,
+							);
+							if (existing) return existing;
+							await checkpoint({ commitPending: true });
+							if (expired) throw refused("attachment-stalled");
+							writeStarted = true;
+							transaction.update(reference, {
+								attachments: arrayUnion(entry),
+								attachmentCount: attachments.length + 1,
+								updatedAt: serverTimestamp(),
+							});
+							return entry;
+						},
+						{ maxAttempts: 1 },
+					),
 				);
 				return Promise.race([writing, unwritten]);
 			},
@@ -396,16 +487,23 @@ export async function sendPreparedAttachment(
 		);
 		return await bounded("entry write", commit);
 	} catch (reason) {
-		if (!committing || classifyUploadError(reason).kind === "permanent") {
-			await rollback(uploaded, checkpoint);
+		const code = errorCode(reason);
+		if (committing && code === "failed-precondition")
+			throw refused("attachment-stalled");
+		const permanent = classifyUploadError(reason).kind === "permanent";
+		if (
+			!committing ||
+			code === "not-found" ||
+			code === "attachment-node-gone" ||
+			code === "permission-denied"
+		) {
+			await rollback(homeId, uploaded, checkpoint, permanent);
 		}
-		throw errorCode(reason) === "not-found"
-			? refused("attachment-node-gone")
-			: reason;
+		throw code === "not-found" ? refused("attachment-node-gone") : reason;
 	} finally {
 		expired = true;
 		expireUnwritten?.();
-		releaseReservation();
+		if (reservation) reservation.reserved -= reserved;
 	}
 }
 
@@ -442,9 +540,9 @@ export async function deleteAttachment(
 		});
 	});
 
-	await dropObject(attachment.path);
+	await dropObject(homeId, attachment.path);
 	if (hasImagePreview(attachment)) {
-		await dropObject(thumbnailPathFor(attachment.path));
+		await dropObject(homeId, thumbnailPathFor(attachment.path));
 	}
 }
 

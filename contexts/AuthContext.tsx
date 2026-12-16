@@ -20,7 +20,9 @@ import { type AuthErrorKey, mapAuthError } from "@/auth/errors";
 import { consumeRedirectResult } from "@/auth/redirect";
 import { SplashScreen } from "@/components/ui/SplashScreen";
 import { auth } from "@/config/firebase";
+import { resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData } from "@/data/device-data";
+import { isOnline } from "@/hooks/use-online-status";
 import { useAppTheme } from "@/theme";
 import { space, touchTarget } from "@/theme/tokens";
 import { markLaunch } from "@/utils/launch-timing";
@@ -81,10 +83,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	}, [cleanup]);
 
 	useEffect(() => {
-		return onAuthStateChanged(auth, (nextUser) => {
+		const browser =
+			Platform.OS === "web" && typeof window !== "undefined"
+				? window
+				: undefined;
+		const resume = () => {
+			if (browser && isOnline()) void resumeAccountDeletion().catch(() => {});
+		};
+		const stop = onAuthStateChanged(auth, (nextUser) => {
 			setUser(nextUser);
 			setSessionResolved(true);
+			resume();
 		});
+		browser?.addEventListener("online", resume);
+		browser?.addEventListener("focus", resume);
+		return () => {
+			stop();
+			browser?.removeEventListener("online", resume);
+			browser?.removeEventListener("focus", resume);
+		};
 	}, []);
 
 	// Coming back from Google, `onAuthStateChanged` can report "no user" before

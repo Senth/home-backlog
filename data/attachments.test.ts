@@ -7,19 +7,26 @@ jest.mock("@/config/firebase", () => ({
 	storage: {},
 }));
 
-jest.mock("firebase/firestore", () => ({
-	arrayRemove: jest.fn((value: unknown) => ({ __op: "arrayRemove", value })),
-	arrayUnion: jest.fn((value: unknown) => ({ __op: "arrayUnion", value })),
-	collection: jest.fn(() => ({})),
-	doc: jest.fn(() => ({ id: "ref" })),
-	getDoc: jest.fn(async () => ({ get: () => 0 })),
-	getDocFromServer: jest.fn(),
-	query: jest.fn((value: unknown) => value),
-	runTransaction: jest.fn(),
-	serverTimestamp: jest.fn(() => "server-timestamp"),
-	Timestamp: { fromDate: jest.fn(() => "timestamp") },
-	where: jest.fn(),
-}));
+jest.mock("firebase/firestore", () => {
+	const getQuota = jest.fn(async () => ({ get: () => 0 }));
+	const getCard = jest.fn();
+	return {
+		arrayRemove: jest.fn((value: unknown) => ({ __op: "arrayRemove", value })),
+		arrayUnion: jest.fn((value: unknown) => ({ __op: "arrayUnion", value })),
+		collection: jest.fn(() => ({})),
+		doc: jest.fn((_root, ...segments) => ({ id: "ref", segments })),
+		getQuota,
+		getCard,
+		getDocFromCache: jest.fn(),
+		getDocFromServer: (ref: { segments: string[] }) =>
+			ref.segments.length === 2 ? getQuota() : getCard(),
+		query: jest.fn((value: unknown) => value),
+		runTransaction: jest.fn(),
+		serverTimestamp: jest.fn(() => "server-timestamp"),
+		Timestamp: { fromDate: jest.fn(() => "timestamp") },
+		where: jest.fn(),
+	};
+});
 
 jest.mock("firebase/storage", () => ({
 	deleteObject: jest.fn(async () => undefined),
@@ -46,13 +53,19 @@ import {
 } from "@/data/attachments";
 import { attachmentErrorKey, homeAttachmentCeiling } from "@/models/attachment";
 
-const { arrayUnion, getDoc, getDocFromServer, runTransaction } =
-	jest.requireMock("firebase/firestore") as {
-		arrayUnion: jest.Mock;
-		getDoc: jest.Mock;
-		getDocFromServer: jest.Mock;
-		runTransaction: jest.Mock;
-	};
+const {
+	arrayUnion,
+	getQuota: getDoc,
+	getDocFromCache,
+	getCard: getDocFromServer,
+	runTransaction,
+} = jest.requireMock("firebase/firestore") as {
+	arrayUnion: jest.Mock;
+	getQuota: jest.Mock;
+	getDocFromCache: jest.Mock;
+	getCard: jest.Mock;
+	runTransaction: jest.Mock;
+};
 const { uploadBytesResumable, deleteObject, getMetadata } = jest.requireMock(
 	"firebase/storage",
 ) as {
@@ -124,6 +137,9 @@ function sendPreparedAttachment(
 }
 
 beforeEach(() => {
+	getDoc.mockReset().mockResolvedValue({ get: () => 0 });
+	runTransaction.mockReset();
+	getDocFromCache.mockRejectedValue({ code: "unavailable" });
 	getDocFromServer.mockResolvedValue(snapshot());
 	getMetadata.mockRejectedValue({ code: "storage/object-not-found" });
 	runTransaction.mockImplementation(async (_db, work) =>
@@ -196,7 +212,12 @@ describe("attachment quota", () => {
 			await first;
 			await expect(
 				sendQueued(queued(prepared, "second"), checkpoint),
-			).resolves.toMatchObject({ id: "second" });
+			).rejects.toMatchObject({ code: "attachment-stalled" });
+			getDoc.mockResolvedValue({ get: () => homeAttachmentCeiling });
+			await expect(
+				sendQueued(queued(prepared, "second"), checkpoint),
+			).rejects.toMatchObject({ code: "attachment-quota" });
+			expect(uploadBytesResumable).toHaveBeenCalledTimes(2);
 		} finally {
 			getDoc.mockResolvedValue({ get: () => 0 });
 		}
@@ -391,9 +412,11 @@ describe("sendPreparedAttachment failures", () => {
 			code: "storage/retry-limit-exceeded",
 		});
 		await expect(sendQueued(item, save)).rejects.toMatchObject({
-			code: "attachment-node-gone",
+			code: "attachment-stalled",
 		});
-		expect(save).toHaveBeenNthCalledWith(2, { cleanupPaths: [path, thumb] });
+		expect(save).toHaveBeenCalledWith(
+			expect.objectContaining({ cleanupPaths: [path, thumb] }),
+		);
 		expect(row.cleanupPaths).toEqual([path]);
 		deleteObject.mockRejectedValueOnce({
 			code: "storage/retry-limit-exceeded",
@@ -404,7 +427,10 @@ describe("sendPreparedAttachment failures", () => {
 		expect(row.cleanupPaths).toEqual([path]);
 		expect(deleteObject).toHaveBeenLastCalledWith({ path });
 		deleteObject.mockRejectedValueOnce({ code: "storage/object-not-found" });
-		await sendQueued(row, save);
+		getDocFromServer.mockResolvedValueOnce({ exists: () => false });
+		await expect(sendQueued(row, save)).rejects.toMatchObject({
+			code: "attachment-node-gone",
+		});
 		expect(row.cleanupPaths).toEqual([]);
 		expect(deleteObject).toHaveBeenLastCalledWith({ path });
 	});
@@ -440,6 +466,78 @@ describe("sendPreparedAttachment failures", () => {
 });
 
 describe("resuming a queued attachment", () => {
+	it("removes a fully rolled back row without Firestore or Storage", async () => {
+		let item = queued(await prepareAttachment(aFile()));
+		const save = async (changes: Partial<QueuedUpload>) => {
+			item = { ...item, ...changes };
+		};
+		runTransaction.mockRejectedValueOnce({ code: "permission-denied" });
+		await expect(sendQueued(item, save)).rejects.toMatchObject({
+			code: "permission-denied",
+		});
+		getDocFromServer.mockReset().mockRejectedValue({ code: "unavailable" });
+		deleteObject.mockClear();
+		await removeQueuedAttachment(item, save);
+		expect(getDocFromServer).not.toHaveBeenCalled();
+		expect(deleteObject).not.toHaveBeenCalled();
+	});
+
+	it("fences an unacknowledged append on the card before deleting any object", async () => {
+		let item = queued(await prepareAttachment(aFile()));
+		const save = async (changes: Partial<QueuedUpload>) => {
+			item = { ...item, ...changes };
+		};
+		await sendQueued(item, save);
+		expect(item).toMatchObject({ commitPending: true });
+		expect(runTransaction).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.any(Function),
+			{ maxAttempts: 1 },
+		);
+		updateEntry.mockClear();
+		let finishFence!: () => void;
+		let fenceStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			fenceStarted = resolve;
+		});
+		runTransaction.mockImplementationOnce(async (_db, work) => {
+			const result = await work({
+				get: async () => snapshot(),
+				update: updateEntry,
+			});
+			await new Promise<void>((resolve) => {
+				finishFence = resolve;
+				fenceStarted();
+			});
+			return result;
+		});
+		const removing = removeQueuedAttachment(item, save);
+		await Promise.race([started, removing]);
+		expect(updateEntry).toHaveBeenCalledWith(expect.anything(), {
+			updatedAt: "server-timestamp",
+		});
+		expect(deleteObject).not.toHaveBeenCalled();
+		finishFence();
+		await removing;
+		expect(deleteObject).toHaveBeenCalledTimes(2);
+	});
+
+	it("waits while a locally created card has no server copy yet", async () => {
+		const item = queued(await prepareAttachment(aFile()));
+		getDocFromCache.mockResolvedValueOnce({
+			...snapshot(),
+			metadata: { hasPendingWrites: true },
+			get: () => null,
+		});
+		await expect(sendQueued(item, checkpoint)).rejects.toMatchObject({
+			code: "attachment-stalled",
+		});
+		expect(uploadBytesResumable).not.toHaveBeenCalled();
+		await expect(sendQueued(item, checkpoint)).resolves.toMatchObject({
+			id: item.id,
+		});
+	});
+
 	it("returns the already committed ID before checking quota or Storage", async () => {
 		const entry = anAttachment({ id: "queued" });
 		getDocFromServer.mockResolvedValueOnce(snapshot([entry]));
@@ -462,11 +560,19 @@ describe("resuming a queued attachment", () => {
 			work({ get: async () => snapshot([entry]), update: updateEntry }),
 		);
 		await expect(
-			sendQueued({ ...queued(prepared), storageStarted: true }, checkpoint),
+			sendQueued(
+				{
+					...queued(prepared),
+					storageStarted: true,
+					commitPending: false,
+					homeId: "resumed",
+				},
+				checkpoint,
+			),
 		).resolves.toEqual(entry);
 		expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
 		expect(uploadBytesResumable).toHaveBeenCalledWith(
-			{ path: "homes/home/nodes/node/queued_thumb.jpg" },
+			{ path: "homes/resumed/nodes/node/queued_thumb.jpg" },
 			prepared.thumb,
 			expect.anything(),
 		);
@@ -522,7 +628,10 @@ describe("attachment stalls", () => {
 		const entry = arrayUnion.mock.calls[0][0];
 		getDocFromServer.mockResolvedValueOnce(snapshot([entry]));
 		await expect(
-			sendQueued({ ...item, storageStarted: true }, checkpoint),
+			sendQueued(
+				{ ...item, storageStarted: true, commitPending: true },
+				checkpoint,
+			),
 		).resolves.toEqual(entry);
 		expect(uploadBytesResumable).toHaveBeenCalledTimes(2);
 		acknowledge();
@@ -550,7 +659,10 @@ describe("attachment stalls", () => {
 		await result;
 		getMetadata.mockResolvedValueOnce({}).mockResolvedValueOnce({});
 		await expect(
-			sendQueued({ ...item, storageStarted: true }, checkpoint),
+			sendQueued(
+				{ ...item, storageStarted: true, commitPending: false },
+				checkpoint,
+			),
 		).resolves.toMatchObject({ id: item.id });
 		finishRead(snapshot());
 		await jest.advanceTimersByTimeAsync(0);

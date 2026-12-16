@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { onAuthStateChanged } from "firebase/auth";
 import { useEffect } from "react";
 import { Platform, Text } from "react-native";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData } from "@/data/device-data";
 
 jest.mock("firebase/auth", () => ({
@@ -12,6 +14,9 @@ jest.mock("@/auth/redirect", () => ({
 	consumeRedirectResult: () => Promise.resolve(null),
 }));
 jest.mock("@/data/device-data", () => ({ clearDeviceData: jest.fn() }));
+jest.mock("@/data/account", () => ({
+	resumeAccountDeletion: jest.fn(async () => {}),
+}));
 jest.mock("@/utils/launch-timing", () => ({ markLaunch: jest.fn() }));
 jest.mock("@/components/ui/SplashScreen", () => ({
 	SplashScreen: () => null,
@@ -68,7 +73,7 @@ it("keeps session unmounted after web cache rejection and offers visible reload 
 	const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 	Object.defineProperty(globalThis, "window", {
 		configurable: true,
-		value: { location: { reload } },
+		value: Object.assign(new EventTarget(), { location: { reload } }),
 	});
 	try {
 		let fail: (error: Error) => void = () => {};
@@ -98,5 +103,33 @@ it("keeps session unmounted after web cache rejection and offers visible reload 
 		if (originalWindow)
 			Object.defineProperty(globalThis, "window", originalWindow);
 		else Reflect.deleteProperty(globalThis, "window");
+	}
+});
+
+it("resumes confirmed account cleanup on web even after Firebase drops the session", async () => {
+	jest.replaceProperty(Platform, "OS", "web");
+	const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+	Object.defineProperty(globalThis, "window", {
+		configurable: true,
+		value: new EventTarget(),
+	});
+	try {
+		jest
+			.mocked(onAuthStateChanged)
+			.mockImplementationOnce((_auth, callback) => {
+				if (typeof callback === "function") callback(null);
+				return jest.fn();
+			});
+		await render(
+			<AuthProvider>
+				<Session />
+			</AuthProvider>,
+		);
+		expect(resumeAccountDeletion).toHaveBeenCalledTimes(1);
+	} finally {
+		if (originalWindow)
+			Object.defineProperty(globalThis, "window", originalWindow);
+		else Reflect.deleteProperty(globalThis, "window");
+		jest.restoreAllMocks();
 	}
 });

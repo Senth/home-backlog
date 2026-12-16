@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { signOut } from "firebase/auth";
 import { clearIndexedDbPersistence, terminate } from "firebase/firestore";
 import { auth, db } from "@/config/firebase";
+import { deleteAccount, resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData as clearNativeDeviceData } from "@/data/device-data";
 import { clearDeviceData } from "@/data/device-data.web";
 import * as uploads from "@/data/upload-queue-store";
@@ -15,13 +16,20 @@ jest.mock("firebase/firestore", () => ({
 	terminate: jest.fn(),
 	clearIndexedDbPersistence: jest.fn(),
 }));
-jest.mock("@/config/firebase", () => ({ auth: {}, db: {} }));
+jest.mock("@/config/firebase", () => ({ auth: {}, db: {}, functions: {} }));
+jest.mock("firebase/functions", () => ({
+	httpsCallable: jest.fn(() => mockCall),
+}));
+const mockCall = jest.fn();
 
 const replace = jest.fn();
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 
 beforeEach(() => {
 	jest.resetAllMocks();
+	jest
+		.requireMock("firebase/functions")
+		.httpsCallable.mockReturnValue(mockCall);
 	Object.defineProperty(globalThis, "window", {
 		configurable: true,
 		value: { location: { replace } },
@@ -98,4 +106,34 @@ it("keeps queued uploads on sign-out and purges only the deleted account's copie
 	await clearDeviceData("/login?deleted=1", deleted.uid);
 	expect(await uploads.get(deleted.id)).toBeUndefined();
 	expect(await uploads.get(other.id)).toEqual(other);
+	await expect(uploads.put(deleted)).rejects.toThrow();
+});
+
+it("keeps local photos after a lost response until the server confirms the exact deletion", async () => {
+	const upload = { id: "interrupted", uid: "interrupted-user" } as QueuedUpload;
+	await uploads.put(upload);
+	let receipt: string | undefined;
+	mockCall.mockImplementationOnce(async ({ deletionReceipt }) => {
+		const intents = await uploads.pendingAccountDeletions();
+		expect(intents).toContainEqual({
+			uid: upload.uid,
+			receipt: deletionReceipt,
+		});
+		receipt = deletionReceipt;
+		throw new Error("response lost");
+	});
+	await expect(deleteAccount(false, upload.uid)).rejects.toThrow(
+		"response lost",
+	);
+	mockCall.mockResolvedValueOnce({ data: false });
+	await resumeAccountDeletion();
+	expect(mockCall).toHaveBeenLastCalledWith({
+		checkDeletionReceipt: receipt,
+		uid: upload.uid,
+	});
+	expect(await uploads.get(upload.id)).toEqual(upload);
+	mockCall.mockResolvedValueOnce({ data: true });
+	await resumeAccountDeletion();
+	expect(await uploads.get(upload.id)).toBeUndefined();
+	await expect(uploads.put(upload)).rejects.toThrow();
 });

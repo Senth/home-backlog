@@ -24,6 +24,7 @@ export interface QueuedUpload {
 	failureKey: AttachmentErrorKey | null;
 	retryAt?: number;
 	storageStarted?: boolean;
+	commitPending?: boolean;
 	cleanupPaths?: readonly string[];
 }
 

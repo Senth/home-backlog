@@ -93,7 +93,7 @@ export default function DeleteAccount() {
 		busy.current = true;
 		setDeleting(true);
 		try {
-			await deleteAccount(false);
+			await deleteAccount(false, user.uid);
 		} catch (reason) {
 			const failure = reason as { code?: string; message?: string };
 			if (failure.message === "recent-login") setAuthTime(null);

@@ -1,14 +1,59 @@
 import { httpsCallable } from "firebase/functions";
 import { functions } from "@/config/firebase";
+import { purgeDeletedAccountUploads } from "@/data/device-data";
+import { withOutboxLock } from "@/data/outbox-store";
+import {
+	beginAccountDeletion,
+	cancelAccountDeletion,
+	pendingAccountDeletions,
+} from "@/data/upload-queue-store";
 import type { AccountDeletionPlan } from "@/models/account-deletion";
 
+export function deleteAccount(dryRun: true): Promise<AccountDeletionPlan>;
+export function deleteAccount(
+	dryRun: false,
+	uid: string,
+): Promise<AccountDeletionPlan>;
 export async function deleteAccount(
 	dryRun: boolean,
+	uid?: string,
 ): Promise<AccountDeletionPlan> {
-	const call = httpsCallable<{ dryRun: boolean }, AccountDeletionPlan>(
-		functions,
-		"deleteAccount",
-		{ timeout: 540_000 },
-	);
-	return (await call({ dryRun })).data;
+	const call = httpsCallable<
+		{
+			dryRun: boolean;
+			uid?: string;
+			deletionReceipt?: string;
+		},
+		AccountDeletionPlan
+	>(functions, "deleteAccount", { timeout: 540_000 });
+	if (dryRun || !uid) return (await call({ dryRun })).data;
+	return withOutboxLock(`account-deletion:${uid}`, async () => {
+		const { receipt, fresh } = await beginAccountDeletion(uid);
+		try {
+			return (await call({ dryRun, uid, deletionReceipt: receipt })).data;
+		} catch (reason) {
+			const failure = reason as { code?: string; message?: string };
+			if (
+				fresh &&
+				failure.code === "functions/failed-precondition" &&
+				["blocked", "recent-login"].includes(failure.message ?? "")
+			) {
+				await cancelAccountDeletion(uid, receipt);
+			}
+			throw reason;
+		}
+	});
+}
+
+export async function resumeAccountDeletion(): Promise<void> {
+	const check = httpsCallable<
+		{ uid: string; checkDeletionReceipt: string },
+		boolean
+	>(functions, "deleteAccount", { timeout: 15_000 });
+	for (const { uid, receipt } of await pendingAccountDeletions()) {
+		const result = await check({ uid, checkDeletionReceipt: receipt }).catch(
+			() => undefined,
+		);
+		if (result?.data === true) await purgeDeletedAccountUploads(uid);
+	}
 }

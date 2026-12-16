@@ -217,6 +217,17 @@ export function UploadQueueProvider({
 							sent.delete(item.id);
 						} else if (item.status === "uploading") {
 							await put({ ...item, status: "waiting" });
+						} else if (
+							item.status === "failed" &&
+							item.failureKey === "detail.attachmentsNodeGone" &&
+							item.cleanupPaths?.length
+						) {
+							await put({
+								...item,
+								status: "waiting",
+								storageStarted: false,
+								commitPending: false,
+							});
 						}
 					}
 				});
