@@ -6,6 +6,13 @@ import { BoardCard } from "@/components/board/BoardCard";
 jest.mock("@/contexts/OutboxContext", () => ({
 	useOutbox: () => ({ intents: [] }),
 }));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => ({
+		waitingFor: () => [],
+		failedFor: () => [],
+		countForUser: () => 0,
+	}),
+}));
 
 import enUS from "@/i18n/locales/en-US.json";
 import svSE from "@/i18n/locales/sv-SE.json";

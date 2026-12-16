@@ -5,17 +5,28 @@ import type { Location } from "@/models/locations";
 import type { Attachment, Node } from "@/models/node";
 import { newNodeData } from "@/models/node";
 import type { Intent } from "@/models/outbox";
+import type { QueuedUpload } from "@/models/upload-queue";
 import { labelHues, lightTheme } from "@/theme";
 
 let mockIntents: Intent[] = [];
+let mockWaitingUploads: QueuedUpload[] = [];
+let mockFailedUploads: QueuedUpload[] = [];
 jest.mock("@/contexts/OutboxContext", () => ({
 	useOutbox: () => ({ intents: mockIntents }),
+}));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => ({
+		waitingFor: () => mockWaitingUploads,
+		failedFor: () => mockFailedUploads,
+	}),
 }));
 jest.mock("@/contexts/HomeContext", () => ({
 	useHome: () => ({ activeHome: { id: "home-1" } }),
 }));
 beforeEach(() => {
 	mockIntents = [];
+	mockWaitingUploads = [];
+	mockFailedUploads = [];
 });
 
 jest.mock("react-i18next", () => ({
@@ -54,6 +65,27 @@ function aNode(
 		updatedAt: null,
 		attachments,
 		attachmentDisplay: display,
+	};
+}
+
+function queuedUpload(
+	id: string,
+	status: QueuedUpload["status"] = "waiting",
+): QueuedUpload {
+	return {
+		id,
+		uid: "uid-me",
+		homeId: "home-1",
+		nodeId: "card",
+		name: "garage.jpg",
+		contentType: "image/jpeg",
+		size: oneKb,
+		original: new Blob(),
+		thumb: null,
+		createdAt: 1,
+		attempts: 0,
+		status,
+		failureKey: status === "failed" ? "detail.attachmentsRefused" : null,
 	};
 }
 
@@ -255,5 +287,48 @@ describe("CardFooter, the private fact", () => {
 		);
 
 		expect(screen.getByText("board.private")).toBeOnTheScreen();
+	});
+});
+
+describe("CardFooter, queued uploads", () => {
+	it("shows a quiet line while a photo waits and removes it when it lands", async () => {
+		mockWaitingUploads = [queuedUpload("waiting-1")];
+		const view = await render(
+			<Provider theme={lightTheme}>
+				<CardFooter node={aNode([])} locationId={null} waiting={null} />
+			</Provider>,
+		);
+
+		expect(screen.getByText("board.photosWaiting")).toBeOnTheScreen();
+		expect(
+			screen.getByTestId("cloud-upload-outline", {
+				includeHiddenElements: true,
+			}),
+		).toBeOnTheScreen();
+
+		mockWaitingUploads = [];
+		await view.rerender(
+			<Provider theme={lightTheme}>
+				<CardFooter node={aNode([])} locationId={null} waiting={null} />
+			</Provider>,
+		);
+		expect(screen.queryByText("board.photosWaiting")).toBeNull();
+	});
+
+	it("shows failed copy in error tone instead of the waiting line", async () => {
+		mockWaitingUploads = [queuedUpload("waiting-1")];
+		mockFailedUploads = [queuedUpload("failed-1", "failed")];
+		await render(
+			<Provider theme={lightTheme}>
+				<CardFooter node={aNode([])} locationId={null} waiting={null} />
+			</Provider>,
+		);
+
+		expect(screen.queryByText("board.photosWaiting")).toBeNull();
+		expect(
+			screen.getByTestId("alert-circle-outline", {
+				includeHiddenElements: true,
+			}).props.style.backgroundColor,
+		).toBe(lightTheme.colors.error);
 	});
 });

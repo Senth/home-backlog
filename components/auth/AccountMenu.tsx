@@ -19,6 +19,7 @@ import { AppMenu } from "@/components/ui/AppMenu";
 import { PersonAvatar } from "@/components/ui/PersonAvatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOutbox } from "@/contexts/OutboxContext";
+import { useUploadQueue } from "@/contexts/UploadQueueContext";
 import { useInstallPrompt } from "@/hooks/use-install-prompt";
 import { useTabTrap } from "@/hooks/use-modal-focus";
 import { useAppTheme } from "@/theme";
@@ -77,6 +78,7 @@ export function AccountMenu() {
 	const theme = useAppTheme();
 	const { user, signOut } = useAuth();
 	const { intents } = useOutbox();
+	const { countForUser } = useUploadQueue();
 	const { canInstall, promptInstall } = useInstallPrompt();
 	const router = useRouter();
 	const { width } = useWindowDimensions();
@@ -118,9 +120,20 @@ export function AccountMenu() {
 			setError(mapAuthError(reason));
 		});
 	};
-	const signOutBody = intents.length
-		? `${t("account.signOut.body")}\n${t("outbox.signOutPending", { count: intents.length })}`
-		: t("account.signOut.body");
+	const queuedUploadCount = user ? countForUser(user.uid) : 0;
+	const signOutBody = [
+		t("account.signOut.body"),
+		...(intents.length
+			? [t("outbox.signOutPending", { count: intents.length })]
+			: []),
+		...(queuedUploadCount
+			? [
+					t("uploadQueue.signOutPending", {
+						count: queuedUploadCount,
+					}),
+				]
+			: []),
+	].join("\n");
 
 	return (
 		<>

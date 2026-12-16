@@ -36,6 +36,13 @@ jest.mock("@/contexts/HomeContext", () => ({
 jest.mock("@/contexts/OutboxContext", () => ({
 	useOutbox: () => ({ intents: [] }),
 }));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => ({
+		waitingFor: () => [],
+		failedFor: () => [],
+		countForUser: () => 0,
+	}),
+}));
 jest.mock("@/contexts/DashboardCardsContext", () => ({
 	useDashboardCardsConfig: jest.fn(),
 }));

@@ -5,12 +5,14 @@ import { DueChip } from "@/components/board/DueChip";
 import { Fact } from "@/components/board/Fact";
 import { useHome } from "@/contexts/HomeContext";
 import { useOutbox } from "@/contexts/OutboxContext";
+import { useUploadQueue } from "@/contexts/UploadQueueContext";
 import { useLocationColors } from "@/hooks/use-location-colors";
 import { cardFace } from "@/models/attachment";
 import { showsDue } from "@/models/due-date";
 import type { Location } from "@/models/locations";
 import type { Node } from "@/models/node";
 import { waitingCountFor } from "@/models/outbox";
+import { useAppTheme } from "@/theme";
 import { border, space } from "@/theme/tokens";
 
 interface CardFooterProps {
@@ -107,9 +109,14 @@ export function CardFooter({
 	const { t } = useTranslation();
 	const { activeHome } = useHome();
 	const { intents } = useOutbox();
+	const theme = useAppTheme();
+	const { waitingFor: uploadsWaitingFor, failedFor: uploadsFailedFor } =
+		useUploadQueue();
 	const syncCount = activeHome
 		? waitingCountFor(node.id, intents, activeHome.id)
 		: 0;
+	const hasWaitingUpload = uploadsWaitingFor(node.id).length > 0;
+	const hasFailedUpload = uploadsFailedFor(node.id).length > 0;
 
 	// Only to decide whether the second pair exists — the chip itself, and the
 	// warning color on it, are `DueChip`'s.
@@ -130,7 +137,16 @@ export function CardFooter({
 	const when = showDue || waiting !== null;
 	const isPrivate = showPrivate && node.visibility === "private";
 
-	if (!where && !when && !isPrivate && !carries && syncCount === 0) return null;
+	if (
+		!where &&
+		!when &&
+		!isPrivate &&
+		!carries &&
+		syncCount === 0 &&
+		!hasWaitingUpload &&
+		!hasFailedUpload
+	)
+		return null;
 
 	return (
 		<View style={[{ rowGap: border.hairline }, style]}>
@@ -170,6 +186,13 @@ export function CardFooter({
 				<Fact source="cloud-upload-outline">
 					{t("outbox.waitingCount", { count: syncCount })}
 				</Fact>
+			) : null}
+			{hasFailedUpload ? (
+				<Fact source="alert-circle-outline" color={theme.colors.error}>
+					{t("board.photoFailed")}
+				</Fact>
+			) : hasWaitingUpload ? (
+				<Fact source="cloud-upload-outline">{t("board.photosWaiting")}</Fact>
 			) : null}
 		</View>
 	);

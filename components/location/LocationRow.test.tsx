@@ -42,6 +42,13 @@ let mockIntents: OutboxIntent[] = [];
 jest.mock("@/contexts/OutboxContext", () => ({
 	useOutbox: () => ({ submit: mockSubmit, intents: mockIntents }),
 }));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => ({
+		waitingFor: () => [],
+		failedFor: () => [],
+		countForUser: () => 0,
+	}),
+}));
 
 jest.mock("@/data/outbox-store", () => ({
 	intentMetadata: (homeId: string, subject: Location) => ({

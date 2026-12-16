@@ -266,6 +266,10 @@
 		"andMore_one": "and {{count}} more",
 		"andMore_other": "and {{count}} more"
 	},
+	"uploadQueue": {
+		"signOutPending_one": "{{count}} photo hasn't uploaded yet. It uploads when you sign in again on this phone.",
+		"signOutPending_other": "{{count}} photos haven't uploaded yet. They upload when you sign in again on this phone."
+	},
 	"error": {
 		"signOutCleanup": "Could not finish clearing this device. Reload before trying again.",
 		"googleSignIn": "Could not sign in with Google. Please try again.",
@@ -342,6 +346,8 @@
 		"deleteBody": "The card and everything under it is deleted. This cannot be undone.",
 		"offlineHint": "Needs a connection",
 		"steps": "{{done}}/{{total}}",
+		"photosWaiting": "Photos waiting to upload",
+		"photoFailed": "A photo couldn't upload",
 		"attachedCount_one": "1 attached",
 		"attachedCount_other": "{{count}} attached",
 		"dueLate": "{{elapsed}} late",
