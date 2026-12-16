@@ -57,6 +57,9 @@ jest.mock("@/hooks/use-online-status", () => ({ isOnline: () => true }));
 jest.mock("@/contexts/OutboxContext", () => ({
 	OutboxProvider: ({ children }: { children: ReactNode }) => children,
 }));
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	UploadQueueProvider: ({ children }: { children: ReactNode }) => children,
+}));
 jest.mock("@/contexts/DashboardCardsContext", () => ({
 	DashboardCardsProvider: ({ children }: { children: ReactNode }) => children,
 }));

@@ -4,6 +4,8 @@ let uploads: QueuedUpload[] = [];
 
 export async function open(): Promise<void> {}
 
+export async function requestPersistentStorage(): Promise<void> {}
+
 export async function put(upload: QueuedUpload): Promise<void> {
 	uploads = [...uploads.filter((item) => item.id !== upload.id), upload];
 }

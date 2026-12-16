@@ -5,7 +5,7 @@ const storeName = "uploads";
 let databasePromise: Promise<IDBDatabase> | undefined;
 let persistenceRequest: Promise<void> | undefined;
 
-async function requestPersistentStorage(): Promise<void> {
+export async function requestPersistentStorage(): Promise<void> {
 	if (
 		!persistenceRequest &&
 		typeof navigator !== "undefined" &&
@@ -47,7 +47,6 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 export async function open(): Promise<void> {
-	await requestPersistentStorage();
 	await openDatabase();
 }
 
