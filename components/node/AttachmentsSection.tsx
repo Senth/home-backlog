@@ -48,6 +48,7 @@ import {
 	contentWidth,
 	flexRatio,
 	icon,
+	opacity,
 	radius,
 	size,
 	space,
@@ -186,6 +187,63 @@ function QueuedPreview({
 	);
 }
 
+function StoredPreview({
+	uri,
+	name,
+	online,
+	style,
+}: {
+	uri: string | undefined;
+	name: string;
+	online: boolean;
+	style: ImageProps["style"];
+}) {
+	const { colors } = useAppTheme();
+	const [loaded, setLoaded] = useState(false);
+	const [attempt, setAttempt] = useState(0);
+	const wasOffline = useRef(!online);
+
+	useEffect(() => {
+		if (online && wasOffline.current && !loaded) {
+			setAttempt((current) => current + 1);
+		}
+		wasOffline.current = !online;
+	}, [online, loaded]);
+
+	return (
+		<View
+			accessibilityLabel={uri === undefined ? name : undefined}
+			style={[
+				style,
+				{
+					borderRadius: radius.sm,
+					overflow: "hidden",
+					justifyContent: "center",
+					alignItems: "center",
+					backgroundColor: loaded ? undefined : colors.surfaceVariant,
+				},
+			]}
+		>
+			{loaded ? null : <Icon source="image-outline" size={icon.md} />}
+			{uri === undefined ? null : (
+				<Image
+					key={attempt}
+					source={{ uri }}
+					style={{
+						position: "absolute",
+						width: "100%",
+						height: "100%",
+						opacity: loaded ? undefined : opacity.hidden,
+					}}
+					resizeMode="cover"
+					accessibilityLabel={name}
+					onLoad={() => setLoaded(true)}
+				/>
+			)}
+		</View>
+	);
+}
+
 export function AttachmentsSection({
 	homeId,
 	node,
@@ -199,7 +257,7 @@ export function AttachmentsSection({
 	const coarse = useCoarsePointer();
 	const { items, enqueue, retry, remove, progress } = useUploadQueue();
 
-	const [urls, setUrls] = useState<Record<string, string>>({});
+	const [urls, setUrls] = useState<Partial<Record<string, string | null>>>({});
 	const pickQueue = useRef(Promise.resolve());
 	const pendingPicks = useRef(0);
 	const nextRefusalId = useRef(0);
@@ -233,7 +291,7 @@ export function AttachmentsSection({
 	const uploading = queued.filter((entry) => entry.status === "uploading");
 	const [lead, ...rest] = node.attachments.filter(hasImagePreview);
 	const grid: AttachmentEntry[] = [
-		...rest.filter((entry) => urls[thumbnailPathFor(entry.path)] !== undefined),
+		...rest.filter((entry) => urls[thumbnailPathFor(entry.path)] !== null),
 		...pending.filter((entry) => isImageType(entry.contentType)),
 	];
 	const files: AttachmentEntry[] = [
@@ -302,6 +360,7 @@ export function AttachmentsSection({
 	// owns, which keeps a not-found rejection cached so a thumbnail whose
 	// object never existed is one 404 per session, not one per node write.
 	useEffect(() => {
+		if (!online) return;
 		const wanted: string[] = [];
 		for (const entry of node.attachments) {
 			if (!hasImagePreview(entry)) continue;
@@ -310,23 +369,29 @@ export function AttachmentsSection({
 		if (wanted.length === 0) return;
 
 		let cancelled = false;
-		void Promise.allSettled(
-			wanted.map(async (path) => [path, await urlOf(path)] as const),
-		).then((results) => {
-			if (cancelled) return;
-			const next: Record<string, string> = {};
-			for (const result of results) {
-				if (result.status === "fulfilled") {
-					const [path, url] = result.value;
-					next[path] = url;
-				}
+		const remember = (path: string, url: string | null) => {
+			if (!cancelled) {
+				setUrls((prev) =>
+					prev[path] === url ? prev : { ...prev, [path]: url },
+				);
 			}
-			setUrls((prev) => ({ ...prev, ...next }));
-		});
+		};
+		for (const path of wanted) {
+			void urlOf(path).then(
+				(url) => remember(path, url),
+				(reason: unknown) => {
+					if (
+						(reason as { code?: string } | null)?.code ===
+						"storage/object-not-found"
+					)
+						remember(path, null);
+				},
+			);
+		}
 		return () => {
 			cancelled = true;
 		};
-	}, [node.attachments]);
+	}, [node.attachments, online]);
 
 	const openPicker = useCallback(
 		(accept: string) => {
@@ -361,6 +426,10 @@ export function AttachmentsSection({
 	}, [addFiles, focused]);
 
 	const { width, height } = useWindowDimensions();
+	const pendingAnchor = pendingAction?.anchor && {
+		...pendingAction.anchor,
+		x: Math.min(width - space.sm, Math.max(space.sm, pendingAction.anchor.x)),
+	};
 	const anchorAt = (event: GestureResponderEvent) => {
 		const at = event.nativeEvent as unknown as {
 			clientX?: number;
@@ -420,17 +489,17 @@ export function AttachmentsSection({
 					<AttachmentModeChip node={node} onSave={onSave} />
 				</View>
 
-				{lead !== undefined && urls[lead.path] !== undefined ? (
+				{lead !== undefined && urls[lead.path] !== null ? (
 					<Pressable {...pressProps(lead)}>
-						<Image
-							source={{ uri: urls[lead.path] }}
+						<StoredPreview
+							key={urls[lead.path]}
+							uri={urls[lead.path] ?? undefined}
+							name={lead.name}
+							online={online}
 							style={{
 								width: "100%",
 								aspectRatio: aspectRatio.attachmentHero,
-								borderRadius: radius.sm,
 							}}
-							resizeMode="cover"
-							accessibilityLabel={lead.name}
 						/>
 					</Pressable>
 				) : null}
@@ -444,6 +513,9 @@ export function AttachmentsSection({
 							>
 								{row.map((entry) => {
 									const isPending = !("path" in entry);
+									const uri = isPending
+										? undefined
+										: (urls[thumbnailPathFor(entry.path)] ?? undefined);
 									const failed = isPending && entry.status === "failed";
 									const label = t(
 										failed
@@ -484,11 +556,12 @@ export function AttachmentsSection({
 													style={imageStyle}
 												/>
 											) : (
-												<Image
-													source={{ uri: urls[thumbnailPathFor(entry.path)] }}
+												<StoredPreview
+													key={uri}
+													uri={uri}
+													name={entry.name}
+													online={online}
 													style={imageStyle}
-													resizeMode="cover"
-													accessibilityLabel={entry.name}
 												/>
 											)}
 											{isPending ? (
@@ -697,14 +770,17 @@ export function AttachmentsSection({
 				/>
 			)}
 
-			{selected && pendingAction?.anchor ? (
+			{selected && pendingAnchor ? (
 				<AppMenu
 					visible
-					anchor={pendingAction.anchor}
+					anchor={pendingAnchor}
 					onDismiss={() => setPendingAction(null)}
 					overlayAccessibilityLabel={t("common.closeMenu")}
 					contentStyle={{
-						maxWidth: Math.min(contentWidth.form, width - space.md),
+						maxWidth: Math.min(
+							contentWidth.form,
+							Math.max(pendingAnchor.x, width - pendingAnchor.x) - space.sm,
+						),
 					}}
 				>
 					{selected.status === "failed" ? (

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
 	activeWarnings,
 	installDevConsoleFilter,
+	installOfflineFirestoreErrorFilter,
 	isKnownFrameworkWarning,
 	KNOWN_FRAMEWORK_WARNINGS,
 	restoreGlobalConsole,
@@ -9,6 +10,11 @@ import {
 
 jest.mock("react-native", () => ({
 	Platform: { OS: "web", select: (o: { web: unknown }) => o.web },
+}));
+
+let mockOnline = true;
+jest.mock("@/hooks/use-online-status", () => ({
+	isOnline: () => mockOnline,
 }));
 
 // Importing the module is what patches the real `console.warn`. Undo it here,
@@ -87,7 +93,10 @@ function setDev(value: boolean): void {
 }
 
 const wasDev = __DEV__;
-afterEach(() => setDev(wasDev));
+afterEach(() => {
+	setDev(wasDev);
+	mockOnline = true;
+});
 
 describe("isKnownFrameworkWarning", () => {
 	it.each(Object.entries(REAL_MESSAGES))(
@@ -301,6 +310,56 @@ describe("installDevConsoleFilter", () => {
 		restore();
 		expect(target.warn).toBe(original);
 	});
+});
+
+describe("offline Firestore diagnostics", () => {
+	const prefix = "[2026-12-16T14:08:06.153Z]  @firebase/firestore:";
+	const transport = [
+		"Firestore (13.4.0): WebChannelConnection",
+		"RPC 'Listen' stream 0x634c4079 transport errored. Name:",
+		undefined,
+		"Message:",
+		undefined,
+	];
+	const backend =
+		"Firestore (13.4.0): Could not reach Cloud Firestore backend. Connection failed 1 times. Most recent error: FirebaseError: [code=unavailable]: The operation could not be completed\nThis typically indicates that your device does not have a healthy Internet connection at the moment. The client will operate in offline mode until it is able to successfully connect to the backend.";
+
+	it.each([true, false])(
+		"filters only offline transport diagnostics (online = %s)",
+		(online) => {
+			setDev(true);
+			mockOnline = online;
+			const target = fakeConsole();
+			const { warn, error } = target;
+			installDevConsoleFilter(target, ON_WEB);
+			const restore = installOfflineFirestoreErrorFilter(target);
+
+			target.warn(prefix, ...transport);
+			target.error(prefix, backend);
+			const otherWarning = [...transport.slice(0, -1), "Unexpected status"];
+			target.warn(prefix, ...otherWarning);
+			const denied = backend.replace(
+				"[code=unavailable]",
+				"[code=permission-denied]",
+			);
+			const quota =
+				"Firestore (13.4.0): [code=resource-exhausted]: Quota exceeded";
+			target.error(prefix, denied);
+			target.error(prefix, quota);
+
+			expect(warn.mock.calls).toEqual([
+				...(online ? [[prefix, ...transport]] : []),
+				[prefix, ...otherWarning],
+			]);
+			expect(error.mock.calls).toEqual([
+				...(online ? [[prefix, backend]] : []),
+				[prefix, denied],
+				[prefix, quota],
+			]);
+			restore();
+			expect(target.error).toBe(error);
+		},
+	);
 });
 
 describe("module scope", () => {

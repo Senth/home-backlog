@@ -487,6 +487,49 @@ it("draws the landed images and sizes documents", async () => {
 	expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
 });
 
+it("retries stored previews still loading or failed at reconnect and keeps loaded photos", async () => {
+	const photos = ["hero", "loading", "loaded"].map((id) =>
+		anAttachment({
+			id,
+			path: `homes/home/nodes/node/reconnect-${id}`,
+			name: `${id}.jpg`,
+		}),
+	);
+	const view = await render(themed(section(photos)));
+	const hero = screen.getByLabelText("hero.jpg");
+	const loading = screen.getByLabelText("loading.jpg");
+	const loaded = screen.getByLabelText("loaded.jpg");
+	await fireEvent(loaded, "load");
+	mockOnline = false;
+	await view.rerender(themed(section(photos)));
+	await fireEvent(hero, "error");
+	mockOnline = true;
+	await view.rerender(themed(section(photos)));
+
+	expect(screen.getByLabelText("loaded.jpg")).toBe(loaded);
+	expect(screen.getByLabelText("loading.jpg")).not.toBe(loading);
+	expect(screen.getByLabelText("hero.jpg")).not.toBe(hero);
+});
+
+it("keeps a tappable preview while its download URL is unavailable and resolves it after reconnect", async () => {
+	const photo = anAttachment({
+		path: "homes/home/nodes/node/interrupted-url.jpg",
+		name: "interrupted-url.jpg",
+	});
+	jest
+		.mocked(getDownloadURL)
+		.mockRejectedValueOnce({ code: "storage/retry-limit-exceeded" });
+	const photos = [photo];
+	const view = await render(themed(section(photos)));
+	expect(screen.getByLabelText(photo.name)).toBeOnTheScreen();
+
+	mockOnline = false;
+	await view.rerender(themed(section(photos)));
+	mockOnline = true;
+	await view.rerender(themed(section(photos)));
+	expect(screen.getByLabelText(photo.name).props.source).toBeDefined();
+});
+
 it("renders an undecodable landed JPEG as a file with no hero action", async () => {
 	const attachment = anAttachment({ name: "corrupt.jpg", hasThumbnail: false });
 	await render(themed(section([attachment])));
