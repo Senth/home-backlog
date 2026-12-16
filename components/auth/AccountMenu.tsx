@@ -78,7 +78,7 @@ export function AccountMenu() {
 	const theme = useAppTheme();
 	const { user, signOut } = useAuth();
 	const { intents } = useOutbox();
-	const { countForUser } = useUploadQueue();
+	const { items } = useUploadQueue();
 	const { canInstall, promptInstall } = useInstallPrompt();
 	const router = useRouter();
 	const { width } = useWindowDimensions();
@@ -120,7 +120,11 @@ export function AccountMenu() {
 			setError(mapAuthError(reason));
 		});
 	};
-	const queuedUploadCount = user ? countForUser(user.uid) : 0;
+	const ownUploads = items.filter(({ uid }) => uid === user.uid);
+	const failedUploadCount = ownUploads.filter(
+		({ status }) => status === "failed",
+	).length;
+	const queuedUploadCount = ownUploads.length - failedUploadCount;
 	const signOutBody = [
 		t("account.signOut.body"),
 		...(intents.length
@@ -132,6 +136,9 @@ export function AccountMenu() {
 						count: queuedUploadCount,
 					}),
 				]
+			: []),
+		...(failedUploadCount
+			? [t("uploadQueue.signOutFailed", { count: failedUploadCount })]
 			: []),
 	].join("\n");
 

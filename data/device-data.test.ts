@@ -4,6 +4,8 @@ import { clearIndexedDbPersistence, terminate } from "firebase/firestore";
 import { auth, db } from "@/config/firebase";
 import { clearDeviceData as clearNativeDeviceData } from "@/data/device-data";
 import { clearDeviceData } from "@/data/device-data.web";
+import * as uploads from "@/data/upload-queue-store";
+import type { QueuedUpload } from "@/models/upload-queue";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
 	clear: jest.fn(),
@@ -84,4 +86,16 @@ it("clears native storage before signing out without terminating its memory cach
 	expect(terminate).not.toHaveBeenCalled();
 	expect(clearIndexedDbPersistence).not.toHaveBeenCalled();
 	expect(replace).not.toHaveBeenCalled();
+});
+
+it("keeps queued uploads on sign-out and purges only the deleted account's copies", async () => {
+	const deleted = { id: "deleted", uid: "former-user" } as QueuedUpload;
+	const other = { id: "remaining", uid: "other-user" } as QueuedUpload;
+	await uploads.put(deleted);
+	await uploads.put(other);
+	await clearDeviceData();
+	expect(await uploads.get(deleted.id)).toEqual(deleted);
+	await clearDeviceData("/login?deleted=1", deleted.uid);
+	expect(await uploads.get(deleted.id)).toBeUndefined();
+	expect(await uploads.get(other.id)).toEqual(other);
 });

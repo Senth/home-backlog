@@ -29,7 +29,6 @@ export const allowedContentTypes = [
 /** The `accept` the file picker is opened with — the same list, spelled for it. */
 export const attachmentAccept = allowedContentTypes.join(",");
 
-/** Why `uploadAttachment` refused a file, before anything was sent. */
 export type AttachmentRefusal = "attachment-type" | "attachment-too-large";
 
 /**

@@ -44,6 +44,8 @@ describe("upload queue model", () => {
 			"detail.attachmentsFailed",
 		],
 		[{ code: "unavailable" }, "transient", "detail.attachmentsFailed"],
+		[{ code: "deadline-exceeded" }, "transient", "detail.attachmentsFailed"],
+		[{ code: "internal" }, "transient", "detail.attachmentsFailed"],
 		[{ code: "storage/unavailable" }, "transient", "detail.attachmentsFailed"],
 		[new TypeError("Failed to fetch"), "transient", "detail.attachmentsFailed"],
 		[{ code: "attachment-quota" }, "permanent", "detail.attachmentsQuota"],

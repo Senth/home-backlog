@@ -1,5 +1,6 @@
 import type { Attachment, Node } from "@/models/node";
 import { newNodeData } from "@/models/node";
+import type { QueuedUpload } from "@/models/upload-queue";
 
 jest.mock("@/config/firebase", () => ({
 	db: {},
@@ -12,29 +13,17 @@ jest.mock("firebase/firestore", () => ({
 	collection: jest.fn(() => ({})),
 	doc: jest.fn(() => ({ id: "ref" })),
 	getDoc: jest.fn(async () => ({ get: () => 0 })),
-	onSnapshot: jest.fn((_ref, _options, next) => {
-		void Promise.resolve().then(() =>
-			next({
-				get: () => [
-					jest
-						.requireMock("firebase/firestore")
-						.arrayUnion.mock.calls.at(-1)[0],
-				],
-			}),
-		);
-		return jest.fn();
-	}),
-	increment: jest.fn((by: number) => ({ __op: "increment", by })),
+	getDocFromServer: jest.fn(),
 	query: jest.fn((value: unknown) => value),
 	runTransaction: jest.fn(),
 	serverTimestamp: jest.fn(() => "server-timestamp"),
 	Timestamp: { fromDate: jest.fn(() => "timestamp") },
-	updateDoc: jest.fn(async () => undefined),
 	where: jest.fn(),
 }));
 
 jest.mock("firebase/storage", () => ({
 	deleteObject: jest.fn(async () => undefined),
+	getMetadata: jest.fn(),
 	ref: jest.fn((_storage: unknown, path: string) => ({ path })),
 	uploadBytesResumable: jest.fn(() =>
 		Object.assign(Promise.resolve(), {
@@ -52,24 +41,24 @@ import {
 	deleteAttachment,
 	prepareAttachment,
 	readHomeAttachmentBytes,
-	sendPreparedAttachment,
-	uploadAttachment,
+	removeQueuedAttachment,
+	sendPreparedAttachment as sendQueued,
 } from "@/data/attachments";
 import { attachmentErrorKey, homeAttachmentCeiling } from "@/models/attachment";
 
-const { arrayUnion, getDoc, onSnapshot, updateDoc } = jest.requireMock(
-	"firebase/firestore",
-) as {
-	arrayUnion: jest.Mock;
-	getDoc: jest.Mock;
-	onSnapshot: jest.Mock;
-	updateDoc: jest.Mock;
-};
-const { uploadBytesResumable, deleteObject } = jest.requireMock(
+const { arrayUnion, getDoc, getDocFromServer, runTransaction } =
+	jest.requireMock("firebase/firestore") as {
+		arrayUnion: jest.Mock;
+		getDoc: jest.Mock;
+		getDocFromServer: jest.Mock;
+		runTransaction: jest.Mock;
+	};
+const { uploadBytesResumable, deleteObject, getMetadata } = jest.requireMock(
 	"firebase/storage",
 ) as {
 	uploadBytesResumable: jest.Mock;
 	deleteObject: jest.Mock;
+	getMetadata: jest.Mock;
 };
 const { downscaleImage } = jest.requireMock("@/utils/downscale") as {
 	downscaleImage: jest.Mock;
@@ -103,38 +92,114 @@ function anAttachment(over: Partial<Attachment> = {}): Attachment {
 	};
 }
 
+function snapshot(attachments: Attachment[] = []) {
+	return { exists: () => true, id: "node", data: () => ({ attachments }) };
+}
+
+function queued(
+	prepared: Awaited<ReturnType<typeof prepareAttachment>>,
+	id = "queued",
+): QueuedUpload {
+	return {
+		...prepared,
+		id,
+		homeId: "home",
+		nodeId: "node",
+		uid: "me",
+		createdAt: 0,
+		status: "waiting",
+		attempts: 0,
+		failureKey: null,
+	};
+}
+
+const updateEntry = jest.fn();
+const checkpoint = jest.fn(async () => {});
+
+function sendPreparedAttachment(
+	prepared: Awaited<ReturnType<typeof prepareAttachment>>,
+	onProgress?: Parameters<typeof sendQueued>[2],
+) {
+	return sendQueued(queued(prepared), checkpoint, onProgress);
+}
+
+beforeEach(() => {
+	getDocFromServer.mockResolvedValue(snapshot());
+	getMetadata.mockRejectedValue({ code: "storage/object-not-found" });
+	runTransaction.mockImplementation(async (_db, work) =>
+		work({ get: async () => snapshot(), update: updateEntry }),
+	);
+});
+
 describe("attachment quota", () => {
-	it("reads the home quota once and reuses a supplied batch snapshot", async () => {
+	it("reserves space for both prepared objects before uploading either", async () => {
+		const prepared = await prepareAttachment(aFile());
+		getDoc.mockResolvedValueOnce({
+			get: () => homeAttachmentCeiling - prepared.original.size,
+		});
+		await expect(sendPreparedAttachment(prepared)).rejects.toMatchObject({
+			code: "attachment-quota",
+		});
+		expect(uploadBytesResumable).not.toHaveBeenCalled();
+	});
+
+	it("reads the home quota", async () => {
 		getDoc.mockResolvedValueOnce({ get: () => documentBytes });
 		await expect(readHomeAttachmentBytes("home")).resolves.toBe(documentBytes);
 		expect(getDoc).toHaveBeenCalledTimes(1);
-		getDoc.mockClear();
-
-		await uploadAttachment(
-			"home",
-			"node",
-			"me",
-			aFile(),
-			undefined,
-			undefined,
-			0,
-		);
-		expect(getDoc).not.toHaveBeenCalled();
 	});
 
-	it("refuses at the home's byte ceiling before anything is sent", async () => {
-		const prepared = await prepareAttachment(aFile());
+	it("refuses even a zero-byte upload at the home's byte ceiling", async () => {
+		const blob = new Blob();
+		const prepared = await prepareAttachment(
+			aFile({
+				contentType: "text/plain",
+				size: blob.size,
+				blob,
+			}),
+		);
 		getDoc.mockResolvedValueOnce({
 			get: (field: string) =>
 				field === "attachmentBytes" ? homeAttachmentCeiling : 0,
 		});
 
-		await expect(
-			sendPreparedAttachment("home", "node", "me", prepared),
-		).rejects.toMatchObject({ code: "attachment-quota" });
+		await expect(sendPreparedAttachment(prepared)).rejects.toMatchObject({
+			code: "attachment-quota",
+		});
 		expect(getDoc).toHaveBeenCalledTimes(1);
 		expect(uploadBytesResumable).not.toHaveBeenCalled();
-		expect(updateDoc).not.toHaveBeenCalled();
+		expect(updateEntry).not.toHaveBeenCalled();
+	});
+
+	it("reserves remaining home bytes while another send is active", async () => {
+		const prepared = await prepareAttachment(aFile());
+		getDoc.mockResolvedValue({ get: () => homeAttachmentCeiling - 800 });
+		let finish!: () => void;
+		try {
+			uploadBytesResumable.mockReturnValueOnce(
+				Object.assign(
+					new Promise<void>((resolve) => {
+						finish = resolve;
+					}),
+					{
+						on: jest.fn(() => jest.fn()),
+						cancel: jest.fn(),
+					},
+				),
+			);
+			const first = sendPreparedAttachment(prepared);
+			await expect(
+				sendQueued(queued(prepared, "second"), checkpoint),
+			).rejects.toMatchObject({ code: "attachment-stalled" });
+			expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
+			finish();
+			await first;
+			await expect(
+				sendQueued(queued(prepared, "second"), checkpoint),
+			).resolves.toMatchObject({ id: "second" });
+		} finally {
+			getDoc.mockResolvedValue({ get: () => 0 });
+		}
 	});
 });
 
@@ -164,9 +229,9 @@ describe("preparing and sending an image", () => {
 		]);
 		expect(getDoc).not.toHaveBeenCalled();
 		expect(uploadBytesResumable).not.toHaveBeenCalled();
-		expect(updateDoc).not.toHaveBeenCalled();
+		expect(updateEntry).not.toHaveBeenCalled();
 
-		await sendPreparedAttachment("home", "node", "me", prepared);
+		await sendPreparedAttachment(prepared);
 		expect(downscaleImage).toHaveBeenCalledTimes(2);
 
 		// The stored object goes first: a failure halfway leaves a missing
@@ -175,7 +240,7 @@ describe("preparing and sending an image", () => {
 		const [mainRef, mainBlob, mainMeta] = uploadBytesResumable.mock.calls[0];
 		const [thumbRef, thumbBlob, thumbMeta] = uploadBytesResumable.mock.calls[1];
 		const mainPath = (mainRef as { path: string }).path;
-		expect(mainPath).toMatch(/^homes\/home\/nodes\/node\/[0-9a-f-]{36}$/);
+		expect(mainPath).toBe("homes/home/nodes/node/queued");
 		expect((thumbRef as { path: string }).path).toBe(`${mainPath}_thumb.jpg`);
 		expect(mainBlob).toBe(prepared.original);
 		expect(thumbBlob).toBe(prepared.thumb);
@@ -186,9 +251,9 @@ describe("preparing and sending an image", () => {
 		expect(thumbMeta).toMatchObject({ contentType: "image/jpeg" });
 		expect(thumbBlob.size).toBe(400);
 
-		const changes = updateDoc.mock.calls[0][1] as Record<string, unknown>;
+		const changes = updateEntry.mock.calls[0][1] as Record<string, unknown>;
 		const entry = arrayUnion.mock.calls[0][0] as Attachment;
-		expect(changes.attachmentCount).toEqual({ __op: "increment", by: 1 });
+		expect(changes.attachmentCount).toBe(1);
 		expect(changes.updatedAt).toBe("server-timestamp");
 		expect(entry.contentType).toBe("image/jpeg");
 		expect(entry.hasThumbnail).toBe(true);
@@ -207,7 +272,7 @@ describe("preparing and sending a document", () => {
 				blob: { size: documentBytes } as unknown as Blob,
 			}),
 		);
-		await sendPreparedAttachment("home", "node", "me", prepared);
+		await sendPreparedAttachment(prepared);
 
 		expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
 		const entry = arrayUnion.mock.calls[0][0] as Attachment;
@@ -233,13 +298,13 @@ describe("prepareAttachment, a browser that cannot decode the photo", () => {
 			const prepared = await prepareAttachment(
 				aFile({ contentType, blob: original }),
 			);
-			await sendPreparedAttachment("home", "node", "me", prepared);
+			await sendPreparedAttachment(prepared);
 
 			expect(slice).toHaveBeenCalledWith(0, 1);
 			expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
 			const [reference, blob, meta] = uploadBytesResumable.mock.calls[0];
-			expect((reference as { path: string }).path).toMatch(
-				/^homes\/home\/nodes\/node\/[0-9a-f-]{36}$/,
+			expect((reference as { path: string }).path).toBe(
+				"homes/home/nodes/node/queued",
 			);
 			expect(meta).toMatchObject({ contentType });
 			const entry = arrayUnion.mock.calls[0][0] as Attachment;
@@ -281,12 +346,13 @@ describe("prepareAttachment, a browser that cannot decode the photo", () => {
 describe("sendPreparedAttachment failures", () => {
 	it("rolls back both objects and reports that the card is gone", async () => {
 		const prepared = await prepareAttachment(aFile());
-		updateDoc.mockRejectedValueOnce({ code: "not-found" });
+		runTransaction.mockImplementationOnce(async (_db, work) =>
+			work({ get: async () => ({ exists: () => false }), update: updateEntry }),
+		);
 
-		await expect(
-			sendPreparedAttachment("home", "node", "me", prepared),
-		).rejects.toMatchObject({ code: "attachment-node-gone" });
-		expect(onSnapshot).not.toHaveBeenCalled();
+		await expect(sendPreparedAttachment(prepared)).rejects.toMatchObject({
+			code: "attachment-node-gone",
+		});
 		expect(deleteObject).toHaveBeenCalledTimes(2);
 		expect(deleteObject.mock.calls).toEqual(
 			uploadBytesResumable.mock.calls.map(([reference]) => [reference]),
@@ -298,11 +364,11 @@ describe("sendPreparedAttachment failures", () => {
 
 	it("rolls the bytes back off the counter, then rethrows", async () => {
 		const prepared = await prepareAttachment(aFile());
-		updateDoc.mockRejectedValueOnce({ code: "permission-denied" });
+		runTransaction.mockRejectedValueOnce({ code: "permission-denied" });
 
-		await expect(
-			sendPreparedAttachment("home", "node", "me", prepared),
-		).rejects.toMatchObject({ code: "permission-denied" });
+		await expect(sendPreparedAttachment(prepared)).rejects.toMatchObject({
+			code: "permission-denied",
+		});
 
 		const paths = deleteObject.mock.calls.map(
 			([reference]) => (reference as { path: string }).path,
@@ -310,6 +376,37 @@ describe("sendPreparedAttachment failures", () => {
 		expect(paths).toHaveLength(2);
 		expect(paths[0]).not.toMatch(/_thumb\.jpg$/);
 		expect(paths[1]).toMatch(/_thumb\.jpg$/);
+	});
+
+	it("retries only unfinished rollback before resending or removing", async () => {
+		const item = queued(await prepareAttachment(aFile()));
+		let row = item;
+		const save = jest.fn(async (changes) => {
+			row = { ...row, ...changes };
+		});
+		const path = "homes/home/nodes/node/queued";
+		const thumb = `${path}_thumb.jpg`;
+		runTransaction.mockRejectedValueOnce({ code: "not-found" });
+		deleteObject.mockRejectedValueOnce({
+			code: "storage/retry-limit-exceeded",
+		});
+		await expect(sendQueued(item, save)).rejects.toMatchObject({
+			code: "attachment-node-gone",
+		});
+		expect(save).toHaveBeenNthCalledWith(2, { cleanupPaths: [path, thumb] });
+		expect(row.cleanupPaths).toEqual([path]);
+		deleteObject.mockRejectedValueOnce({
+			code: "storage/retry-limit-exceeded",
+		});
+		await expect(removeQueuedAttachment(row, save)).rejects.toMatchObject({
+			code: "attachment-stalled",
+		});
+		expect(row.cleanupPaths).toEqual([path]);
+		expect(deleteObject).toHaveBeenLastCalledWith({ path });
+		deleteObject.mockRejectedValueOnce({ code: "storage/object-not-found" });
+		await sendQueued(row, save);
+		expect(row.cleanupPaths).toEqual([]);
+		expect(deleteObject).toHaveBeenLastCalledWith({ path });
 	});
 
 	it.each(["original", "thumbnail"])(
@@ -329,10 +426,10 @@ describe("sendPreparedAttachment failures", () => {
 					cancel: jest.fn(),
 				}),
 			);
-			await expect(
-				sendPreparedAttachment("home", "node", "me", prepared),
-			).rejects.toMatchObject({ code: "storage/unauthorized" });
-			expect(updateDoc).not.toHaveBeenCalled();
+			await expect(sendPreparedAttachment(prepared)).rejects.toMatchObject({
+				code: "storage/unauthorized",
+			});
+			expect(updateEntry).not.toHaveBeenCalled();
 			expect(deleteObject).toHaveBeenCalledTimes(step === "thumbnail" ? 1 : 0);
 			if (step === "thumbnail")
 				expect(deleteObject).toHaveBeenCalledWith(
@@ -340,6 +437,41 @@ describe("sendPreparedAttachment failures", () => {
 				);
 		},
 	);
+});
+
+describe("resuming a queued attachment", () => {
+	it("returns the already committed ID before checking quota or Storage", async () => {
+		const entry = anAttachment({ id: "queued" });
+		getDocFromServer.mockResolvedValueOnce(snapshot([entry]));
+		await expect(
+			sendPreparedAttachment(await prepareAttachment(aFile())),
+		).resolves.toEqual(entry);
+		expect(getDoc).not.toHaveBeenCalled();
+		expect(getMetadata).not.toHaveBeenCalled();
+		expect(runTransaction).not.toHaveBeenCalled();
+	});
+
+	it("reuses existing bytes and checks the ID again in the append transaction", async () => {
+		const prepared = await prepareAttachment(aFile());
+		const entry = anAttachment({ id: "queued" });
+		getMetadata.mockResolvedValueOnce({});
+		getDoc.mockResolvedValueOnce({
+			get: () => homeAttachmentCeiling - (prepared.thumb?.size ?? 0),
+		});
+		runTransaction.mockImplementationOnce(async (_db, work) =>
+			work({ get: async () => snapshot([entry]), update: updateEntry }),
+		);
+		await expect(
+			sendQueued({ ...queued(prepared), storageStarted: true }, checkpoint),
+		).resolves.toEqual(entry);
+		expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
+		expect(uploadBytesResumable).toHaveBeenCalledWith(
+			{ path: "homes/home/nodes/node/queued_thumb.jpg" },
+			prepared.thumb,
+			expect.anything(),
+		);
+		expect(updateEntry).not.toHaveBeenCalled();
+	});
 });
 
 describe("attachment stalls", () => {
@@ -358,12 +490,73 @@ describe("attachment stalls", () => {
 		const prepared = await prepareAttachment(aFile());
 		getDoc.mockReturnValueOnce(new Promise(() => {}));
 		const result = expect(
-			sendPreparedAttachment("home", "node", "me", prepared),
+			sendPreparedAttachment(prepared),
 		).rejects.toMatchObject({ code: "attachment-stalled" });
 		await jest.advanceTimersByTimeAsync(15_000);
 		await result;
 		expect(log).toHaveBeenCalledWith("[upload] stalled at quota");
 		expect(uploadBytesResumable).not.toHaveBeenCalled();
+	});
+
+	it("reconciles an unacknowledged commit before resending or deleting its bytes", async () => {
+		const prepared = await prepareAttachment(aFile());
+		const item = queued(prepared);
+		let acknowledge!: () => void;
+		runTransaction.mockImplementationOnce(async (_db, work) => {
+			const entry = await work({
+				get: async () => snapshot(),
+				update: updateEntry,
+			});
+			await new Promise<void>((resolve) => {
+				acknowledge = resolve;
+			});
+			return entry;
+		});
+		const result = expect(sendQueued(item, checkpoint)).rejects.toMatchObject({
+			code: "attachment-stalled",
+		});
+		await jest.advanceTimersByTimeAsync(15_000);
+		await result;
+		expect(deleteObject).not.toHaveBeenCalled();
+		expect(updateEntry).toHaveBeenCalledTimes(1);
+		const entry = arrayUnion.mock.calls[0][0];
+		getDocFromServer.mockResolvedValueOnce(snapshot([entry]));
+		await expect(
+			sendQueued({ ...item, storageStarted: true }, checkpoint),
+		).resolves.toEqual(entry);
+		expect(uploadBytesResumable).toHaveBeenCalledTimes(2);
+		acknowledge();
+		getDocFromServer.mockResolvedValueOnce(snapshot([entry]));
+		await removeQueuedAttachment({ ...item, storageStarted: true }, checkpoint);
+		expect(deleteObject).not.toHaveBeenCalled();
+	});
+
+	it("retries after a stalled transaction read and prevents its late write", async () => {
+		const item = queued(await prepareAttachment(aFile()));
+		let finishRead!: (value: ReturnType<typeof snapshot>) => void;
+		runTransaction.mockImplementationOnce(async (_db, work) =>
+			work({
+				get: () =>
+					new Promise((resolve) => {
+						finishRead = resolve;
+					}),
+				update: updateEntry,
+			}),
+		);
+		const result = expect(sendQueued(item, checkpoint)).rejects.toMatchObject({
+			code: "attachment-stalled",
+		});
+		await jest.advanceTimersByTimeAsync(15_000);
+		await result;
+		getMetadata.mockResolvedValueOnce({}).mockResolvedValueOnce({});
+		await expect(
+			sendQueued({ ...item, storageStarted: true }, checkpoint),
+		).resolves.toMatchObject({ id: item.id });
+		finishRead(snapshot());
+		await jest.advanceTimersByTimeAsync(0);
+		expect(updateEntry).toHaveBeenCalledTimes(1);
+		expect(uploadBytesResumable).toHaveBeenCalledTimes(2);
+		expect(deleteObject).not.toHaveBeenCalled();
 	});
 
 	it.each(["original", "thumbnail"])(
@@ -416,7 +609,7 @@ describe("attachment stalls", () => {
 				}),
 			);
 			const result = expect(
-				sendPreparedAttachment("home", "node", "me", prepared),
+				sendPreparedAttachment(prepared),
 			).rejects.toMatchObject({ code: "attachment-stalled" });
 			await jest.advanceTimersByTimeAsync(29_000);
 			next({ bytesTransferred: 0, totalBytes: 400 });
@@ -457,13 +650,7 @@ describe("attachment stalls", () => {
 			}),
 		);
 		const onProgress = jest.fn();
-		const upload = sendPreparedAttachment(
-			"home",
-			"node",
-			"me",
-			prepared,
-			onProgress,
-		);
+		const upload = sendPreparedAttachment(prepared, onProgress);
 		for (const bytesTransferred of [100, 200, 300, 400]) {
 			await jest.advanceTimersByTimeAsync(29_000);
 			next({ bytesTransferred, totalBytes: 400 });
@@ -503,10 +690,7 @@ describe("attachment stalls", () => {
 		);
 		const landed = jest.fn();
 		const failed = jest.fn();
-		const upload = sendPreparedAttachment("home", "node", "me", prepared).then(
-			landed,
-			failed,
-		);
+		const upload = sendPreparedAttachment(prepared).then(landed, failed);
 		await jest.advanceTimersByTimeAsync(10_000);
 		next({ bytesTransferred: 300, totalBytes: 400 });
 		await jest.advanceTimersByTimeAsync(10_000);
@@ -522,7 +706,7 @@ describe("attachment stalls", () => {
 	});
 
 	it.each(["pending", "late rejection"])(
-		"refuses a stalled upload without waiting for rollback: %s",
+		"records unfinished rollback after a stalled upload: %s",
 		async (cleanup) => {
 			const prepared = await prepareAttachment(aFile());
 			let rejectCleanup!: (reason: unknown) => void;
@@ -544,20 +728,27 @@ describe("attachment stalls", () => {
 				}),
 			);
 			const failed = jest.fn();
-			const upload = sendPreparedAttachment(
-				"home",
-				"node",
-				"me",
-				prepared,
-			).catch(failed);
+			const upload = sendPreparedAttachment(prepared).catch(failed);
 			await jest.advanceTimersByTimeAsync(30_000);
+			expect(failed).not.toHaveBeenCalled();
+			expect(checkpoint).toHaveBeenLastCalledWith({
+				cleanupPaths: ["homes/home/nodes/node/queued"],
+			});
+			if (cleanup === "late rejection")
+				rejectCleanup(new Error("cleanup failed"));
+			else await jest.advanceTimersByTimeAsync(15_000);
+			await upload;
 			expect(failed).toHaveBeenCalledWith(
 				expect.objectContaining({ code: "attachment-stalled" }),
 			);
-			if (cleanup === "late rejection")
-				rejectCleanup(new Error("cleanup failed"));
-			await upload;
+			expect(checkpoint).toHaveBeenLastCalledWith({
+				cleanupPaths: ["homes/home/nodes/node/queued"],
+			});
 			expect(deleteObject).toHaveBeenCalledTimes(1);
+			if (cleanup === "pending") {
+				rejectCleanup(new Error("cleanup failed"));
+				await jest.advanceTimersByTimeAsync(0);
+			}
 		},
 	);
 
@@ -640,13 +831,10 @@ describe("attachment stalls", () => {
 					blob: { size: byteCount },
 				}),
 			);
-			const upload = sendPreparedAttachment(
-				"home",
-				"node",
-				"me",
-				prepared,
-				onProgress,
-			).then(landed, failed);
+			const upload = sendPreparedAttachment(prepared, onProgress).then(
+				landed,
+				failed,
+			);
 			try {
 				await jest.advanceTimersByTimeAsync(1);
 				expect(request).toHaveBeenCalledWith(
@@ -709,65 +897,6 @@ describe("attachment stalls", () => {
 			}
 		},
 	);
-});
-
-describe("uploadAttachment, local entry write", () => {
-	it.each([
-		["permission-denied", "permission-denied"],
-		["not-found", "attachment-node-gone"],
-	])(
-		"returns after the local entry applies, then rolls back a late %s rejection",
-		async (code, reportedCode) => {
-			let reject!: (reason: unknown) => void;
-			updateDoc.mockReturnValueOnce(
-				new Promise((_resolve, fail) => {
-					reject = fail;
-				}),
-			);
-			const onError = jest.fn();
-			const onProgress = jest.fn();
-			const notified = new Promise((resolve) => {
-				onError.mockImplementation(resolve);
-			});
-			await expect(
-				uploadAttachment("home", "node", "me", aFile(), onProgress, onError),
-			).resolves.toMatchObject({ name: "badrum.jpg" });
-			expect(onProgress).toHaveBeenNthCalledWith(1, { phase: "preparing" });
-			expect(deleteObject).not.toHaveBeenCalled();
-			reject({ code });
-			await notified;
-			expect(deleteObject).toHaveBeenCalledTimes(2);
-			expect(onError).toHaveBeenCalledWith(
-				expect.objectContaining({ code: reportedCode }),
-			);
-		},
-	);
-
-	it("waits until the entry appears locally and removes its listener", async () => {
-		let next!: (snapshot: { get: () => unknown }) => void;
-		const unsubscribe = jest.fn();
-		let registered!: () => void;
-		const ready = new Promise<void>((resolve) => {
-			registered = resolve;
-		});
-		onSnapshot.mockImplementationOnce(
-			(_ref: unknown, _options: unknown, callback: typeof next) => {
-				next = callback;
-				registered();
-				return unsubscribe;
-			},
-		);
-		updateDoc.mockReturnValueOnce(new Promise(() => {}));
-		const landed = jest.fn();
-		const upload = uploadAttachment("home", "node", "me", aFile()).then(landed);
-		await ready;
-		next({ get: () => [] });
-		await Promise.resolve();
-		expect(landed).not.toHaveBeenCalled();
-		next({ get: () => [arrayUnion.mock.calls[0][0]] });
-		await upload;
-		expect(unsubscribe).toHaveBeenCalledTimes(1);
-	});
 });
 
 describe("deleteAttachment", () => {

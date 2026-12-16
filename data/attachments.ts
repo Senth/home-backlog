@@ -3,18 +3,22 @@ import {
 	arrayUnion,
 	doc,
 	getDoc,
-	increment,
-	onSnapshot,
+	getDocFromServer,
 	query,
 	runTransaction,
 	serverTimestamp,
 	Timestamp,
-	updateDoc,
 	where,
 } from "firebase/firestore";
-import { deleteObject, ref, uploadBytesResumable } from "firebase/storage";
+import {
+	deleteObject,
+	getMetadata,
+	ref,
+	uploadBytesResumable,
+} from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { nodeRef, nodesRef } from "@/data/nodes";
+import { withOutboxLock } from "@/data/outbox-store";
 import type { AttachmentUploadProgress } from "@/models/attachment";
 import {
 	attachmentPath,
@@ -28,6 +32,7 @@ import {
 } from "@/models/attachment";
 import type { Attachment } from "@/models/node";
 import { toNode } from "@/models/node";
+import { classifyUploadError, type QueuedUpload } from "@/models/upload-queue";
 import { downscaleImage } from "@/utils/downscale";
 
 /**
@@ -52,7 +57,7 @@ function stalled(step: string): Error {
 	return refused("attachment-stalled");
 }
 
-async function preparing<T>(step: string, work: Promise<T>): Promise<T> {
+async function bounded<T>(step: string, work: Promise<T>): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
@@ -67,7 +72,7 @@ async function preparing<T>(step: string, work: Promise<T>): Promise<T> {
 }
 
 export async function readHomeAttachmentBytes(homeId: string): Promise<number> {
-	const home = await preparing("quota", getDoc(doc(db, "homes", homeId)));
+	const home = await bounded("quota", getDoc(doc(db, "homes", homeId)));
 	const bytes = home.get("attachmentBytes");
 	return typeof bytes === "number" ? bytes : 0;
 }
@@ -89,12 +94,10 @@ export type PreparedAttachment = {
 
 export async function prepareAttachment(
 	file: AttachmentFile,
-	onProgress?: (progress: AttachmentUploadProgress) => void,
 ): Promise<PreparedAttachment> {
 	const reason = attachmentRefusal(file.contentType, file.size);
 	if (reason !== null) throw refused(reason);
 
-	onProgress?.({ phase: "preparing" });
 	const unchanged = {
 		name: file.name,
 		contentType: file.contentType,
@@ -106,7 +109,7 @@ export async function prepareAttachment(
 
 	let original: Blob;
 	try {
-		original = await preparing(
+		original = await bounded(
 			"original",
 			downscaleImage(file.blob, maxImageEdge),
 		);
@@ -125,7 +128,7 @@ export async function prepareAttachment(
 		return unchanged;
 	}
 
-	const thumb = await preparing(
+	const thumb = await bounded(
 		"thumbnail",
 		downscaleImage(file.blob, thumbnailEdge),
 	);
@@ -138,43 +141,161 @@ export async function prepareAttachment(
 	};
 }
 
-function entryWriteError(reason: unknown): unknown {
-	return (reason as { code?: string } | null)?.code === "not-found"
-		? refused("attachment-node-gone")
-		: reason;
+function errorCode(reason: unknown): string | undefined {
+	return (reason as { code?: string } | null)?.code;
+}
+
+async function dropObject(path: string): Promise<void> {
+	try {
+		await deleteObject(ref(storage, path));
+	} catch (reason) {
+		if (errorCode(reason) !== "storage/object-not-found") throw reason;
+	}
+}
+
+type Checkpoint = (
+	changes: Pick<QueuedUpload, "storageStarted" | "cleanupPaths">,
+) => Promise<void>;
+
+async function rollback(
+	paths: readonly string[],
+	checkpoint: Checkpoint,
+): Promise<boolean> {
+	if (!paths.length) return true;
+	await checkpoint({ cleanupPaths: paths });
+	const outcomes = await Promise.allSettled(
+		paths.map((path) =>
+			bounded(
+				"cleanup",
+				withOutboxLock(
+					`upload-cleanup:${path}`,
+					() => dropObject(path),
+					async () => {
+						throw refused("attachment-stalled");
+					},
+				),
+			),
+		),
+	);
+	const remaining = paths.filter(
+		(_, index) => outcomes[index].status === "rejected",
+	);
+	await checkpoint({ cleanupPaths: remaining });
+	return remaining.length === 0;
+}
+
+function objectsFor(item: QueuedUpload) {
+	const path = attachmentPath(item.homeId, item.nodeId, item.id);
+	const original = { path, blob: item.original, step: "original upload" };
+	return item.thumb
+		? [
+				original,
+				{
+					path: thumbnailPathFor(path),
+					blob: item.thumb,
+					step: "thumbnail upload",
+				},
+			]
+		: [original];
+}
+
+const reservedBytes = new Map<string, number>();
+
+function commitKey(item: QueuedUpload): string {
+	return `upload-commit:${item.id}`;
+}
+
+function reconcile(item: QueuedUpload) {
+	const read = async () => {
+		const snapshot = await bounded(
+			"card read",
+			getDocFromServer(nodeRef(item.homeId, item.nodeId)),
+		);
+		return snapshot.exists()
+			? {
+					exists: true,
+					entry: toNode(snapshot).attachments.find(({ id }) => id === item.id),
+				}
+			: { exists: false };
+	};
+	return withOutboxLock(commitKey(item), read, async () => {
+		const result = await read();
+		if (result.exists && !result.entry) throw refused("attachment-stalled");
+		return result;
+	});
+}
+
+export async function removeQueuedAttachment(
+	item: QueuedUpload,
+	checkpoint: Checkpoint,
+): Promise<void> {
+	let paths = item.cleanupPaths ?? [];
+	if (!paths.length && item.storageStarted) {
+		if ((await reconcile(item)).entry) return;
+		paths = objectsFor(item).map(({ path }) => path);
+	}
+	if (!(await rollback(paths, checkpoint))) throw refused("attachment-stalled");
 }
 
 export async function sendPreparedAttachment(
-	homeId: string,
-	nodeId: string,
-	uid: string,
-	prepared: PreparedAttachment,
+	item: QueuedUpload,
+	checkpoint: Checkpoint,
 	onProgress?: (progress: AttachmentUploadProgress) => void,
-	optimisticWrite?: {
-		onError?: (reason: unknown) => void;
-		homeAttachmentBytes?: number;
-	},
 ): Promise<Attachment> {
-	const bytes =
-		optimisticWrite?.homeAttachmentBytes ??
-		(await readHomeAttachmentBytes(homeId));
-	if (bytes >= homeAttachmentCeiling) {
-		throw refused("attachment-quota");
+	const { homeId, nodeId, uid, id, name, contentType, size, thumb } = item;
+	const { exists, entry: committed } = await reconcile(item);
+	if (committed) return committed;
+
+	const objects = objectsFor(item);
+	if (!exists) {
+		await rollback(
+			item.cleanupPaths?.length
+				? item.cleanupPaths
+				: item.storageStarted
+					? objects.map(({ path }) => path)
+					: [],
+			checkpoint,
+		);
+		throw refused("attachment-node-gone");
+	}
+	if (!(await rollback(item.cleanupPaths ?? [], checkpoint))) {
+		throw refused("attachment-stalled");
 	}
 
-	const { name, contentType, size, original, thumb } = prepared;
-	const id = crypto.randomUUID();
-	const path = attachmentPath(homeId, nodeId, id);
-	const metadata = { customMetadata: { uploadedBy: uid } };
+	const missing = [];
+	const uploaded: string[] = [];
+	for (const object of objects) {
+		if (item.storageStarted) {
+			try {
+				await bounded("object read", getMetadata(ref(storage, object.path)));
+				uploaded.push(object.path);
+				continue;
+			} catch (reason) {
+				if (errorCode(reason) !== "storage/object-not-found") throw reason;
+			}
+		}
+		missing.push(object);
+	}
 
-	const objects: string[] = [];
-	const rollback = () =>
-		Promise.allSettled(
-			objects.map((objectPath) => deleteObject(ref(storage, objectPath))),
-		);
-	const upload = async (objectPath: string, bytes: Blob, step: string) => {
-		const task = uploadBytesResumable(ref(storage, objectPath), bytes, {
-			...metadata,
+	const needed = missing.reduce((bytes, { blob }) => bytes + blob.size, 0);
+	if (missing.length > 0) {
+		const bytes = await readHomeAttachmentBytes(homeId);
+		if (
+			bytes >= homeAttachmentCeiling ||
+			bytes + needed > homeAttachmentCeiling
+		) {
+			await rollback(uploaded, checkpoint);
+			throw refused("attachment-quota");
+		}
+		const reserved = reservedBytes.get(homeId) ?? 0;
+		if (bytes + reserved + needed > homeAttachmentCeiling)
+			throw refused("attachment-stalled");
+		if (needed > 0) reservedBytes.set(homeId, reserved + needed);
+	}
+
+	const upload = async ({ path, blob, step }: (typeof objects)[number]) => {
+		const task = uploadBytesResumable(ref(storage, path), blob, {
+			customMetadata: { uploadedBy: uid },
 			contentType,
 		});
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -205,18 +326,16 @@ export async function sendPreparedAttachment(
 					});
 				}),
 			]);
-			objects.push(objectPath);
+			uploaded.push(path);
 		} finally {
 			clearTimeout(timer);
 			unsubscribe();
 		}
 	};
 
-	// `uploadedAt` cannot be a server timestamp inside an array element, so it
-	// is the device's clock — it orders a list, it does not vouch for anything.
 	const entry: Attachment = {
 		id,
-		path,
+		path: objects[0].path,
 		name,
 		contentType,
 		hasThumbnail: thumb !== null,
@@ -224,72 +343,70 @@ export async function sendPreparedAttachment(
 		uploadedAt: Timestamp.fromDate(new Date()),
 		uploadedBy: uid,
 	};
+	let expired = false;
+	let committing = false;
+	let writeStarted = false;
+	let expireUnwritten: (() => void) | undefined;
+	const releaseReservation = () => {
+		if (!needed) return;
+		const remaining = (reservedBytes.get(homeId) ?? 0) - needed;
+		if (remaining > 0) reservedBytes.set(homeId, remaining);
+		else reservedBytes.delete(homeId);
+	};
 	try {
-		await upload(path, original, "original upload");
-		if (thumb !== null) {
-			await upload(thumbnailPathFor(path), thumb, "thumbnail upload");
+		if (missing.length && !item.storageStarted) {
+			await checkpoint({ storageStarted: true });
 		}
+		for (const object of missing) await upload(object);
 		const reference = nodeRef(homeId, nodeId);
-		const changes = {
-			attachments: arrayUnion(entry),
-			attachmentCount: increment(1),
-			updatedAt: serverTimestamp(),
-		};
-		if (optimisticWrite === undefined) {
-			await updateDoc(reference, changes);
-			return entry;
-		}
-
-		let unsubscribe = () => {};
-		const local = new Promise<void>((resolve, reject) => {
-			unsubscribe = onSnapshot(
-				reference,
-				{ source: "cache" },
-				(snapshot) => {
-					const entries = snapshot.get("attachments") as
-						| Attachment[]
-						| undefined;
-					if (entries?.some((attachment) => attachment.id === id)) resolve();
-				},
-				reject,
-			);
-		});
-		try {
-			const written = updateDoc(reference, changes);
-			await Promise.race([local, written]);
-			void written.catch(async (reason: unknown) => {
-				await rollback();
-				optimisticWrite.onError?.(entryWriteError(reason));
-			});
-		} finally {
-			unsubscribe();
-		}
+		committing = true;
+		const commit = withOutboxLock(
+			commitKey(item),
+			async () => {
+				if (expired) throw refused("attachment-stalled");
+				const unwritten = new Promise<never>((_resolve, reject) => {
+					expireUnwritten = () => {
+						if (!writeStarted) reject(refused("attachment-stalled"));
+					};
+				});
+				const writing = Promise.resolve().then(() =>
+					runTransaction(db, async (transaction) => {
+						const snapshot = await transaction.get(reference);
+						if (expired) throw refused("attachment-stalled");
+						if (!snapshot.exists()) throw refused("attachment-node-gone");
+						const { attachments } = toNode(snapshot);
+						const existing = attachments.find(
+							(attachment) => attachment.id === id,
+						);
+						if (existing) return existing;
+						writeStarted = true;
+						transaction.update(reference, {
+							attachments: arrayUnion(entry),
+							attachmentCount: attachments.length + 1,
+							updatedAt: serverTimestamp(),
+						});
+						return entry;
+					}),
+				);
+				return Promise.race([writing, unwritten]);
+			},
+			async () => {
+				throw refused("attachment-stalled");
+			},
+		);
+		return await bounded("entry write", commit);
 	} catch (reason) {
-		// The bytes landed but the entry did not — a card deleted under the
-		// upload, most likely. Left alone they are counted bytes nothing can
-		// ever list, which is the orphan the path shape exists to prevent, so
-		// the upload puts them back off the counter. Best effort: the original
-		// refusal is what the caller hears either way.
-		void rollback();
-		throw entryWriteError(reason);
+		if (!committing || classifyUploadError(reason).kind === "permanent") {
+			await rollback(uploaded, checkpoint);
+		}
+		throw errorCode(reason) === "not-found"
+			? refused("attachment-node-gone")
+			: reason;
+	} finally {
+		expired = true;
+		expireUnwritten?.();
+		releaseReservation();
 	}
-	return entry;
-}
-
-export async function uploadAttachment(
-	homeId: string,
-	nodeId: string,
-	uid: string,
-	file: AttachmentFile,
-	onProgress?: (progress: AttachmentUploadProgress) => void,
-	onError?: (reason: unknown) => void,
-	homeAttachmentBytes?: number,
-): Promise<Attachment> {
-	const prepared = await prepareAttachment(file, onProgress);
-	return sendPreparedAttachment(homeId, nodeId, uid, prepared, onProgress, {
-		onError,
-		homeAttachmentBytes,
-	});
 }
 
 /**
@@ -325,18 +442,9 @@ export async function deleteAttachment(
 		});
 	});
 
-	const drop = (path: string) =>
-		deleteObject(ref(storage, path)).catch((reason) => {
-			if (
-				(reason as { code?: string } | null)?.code !==
-				"storage/object-not-found"
-			)
-				throw reason;
-		});
-
-	await drop(attachment.path);
+	await dropObject(attachment.path);
 	if (hasImagePreview(attachment)) {
-		await drop(thumbnailPathFor(attachment.path));
+		await dropObject(thumbnailPathFor(attachment.path));
 	}
 }
 

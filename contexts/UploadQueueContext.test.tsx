@@ -5,14 +5,22 @@ import {
 	UploadQueueProvider,
 	useUploadQueue,
 } from "@/contexts/UploadQueueContext";
-import { prepareAttachment, sendPreparedAttachment } from "@/data/attachments";
+import {
+	prepareAttachment,
+	removeQueuedAttachment,
+	sendPreparedAttachment,
+} from "@/data/attachments";
 import * as store from "@/data/upload-queue-store";
 import type { Attachment } from "@/models/node";
-import { maxConcurrentUploads } from "@/models/upload-batch";
-import { type QueuedUpload, retryDelay } from "@/models/upload-queue";
+import {
+	maxConcurrentUploads,
+	type QueuedUpload,
+	retryDelay,
+} from "@/models/upload-queue";
 
 jest.mock("@/data/attachments", () => ({
 	prepareAttachment: jest.fn(),
+	removeQueuedAttachment: jest.fn(),
 	sendPreparedAttachment: jest.fn(),
 }));
 jest.mock("@/config/firebase", () => ({ db: {} }));
@@ -58,6 +66,22 @@ const send = jest.mocked(sendPreparedAttachment);
 let online = false;
 let events: EventTarget;
 
+class QueueChannel {
+	static channels = new Set<QueueChannel>();
+	onmessage?: () => void;
+	constructor(private name: string) {
+		QueueChannel.channels.add(this);
+	}
+	postMessage() {
+		for (const tab of QueueChannel.channels) {
+			if (tab !== this && tab.name === this.name) tab.onmessage?.();
+		}
+	}
+	close() {
+		QueueChannel.channels.delete(this);
+	}
+}
+
 function open(userId = uid) {
 	function wrapper({ children }: { children: ReactNode }) {
 		return <UploadQueueProvider uid={userId}>{children}</UploadQueueProvider>;
@@ -88,7 +112,10 @@ beforeEach(() => {
 	online = false;
 	events = new EventTarget();
 	jest.replaceProperty(Platform, "OS", "web");
-	restoreWindow = replaceGlobal("window", events);
+	restoreWindow = replaceGlobal(
+		"window",
+		Object.assign(events, { BroadcastChannel: QueueChannel }),
+	);
 	restoreNavigator = replaceGlobal("navigator", {
 		get onLine() {
 			return online;
@@ -107,6 +134,7 @@ beforeEach(() => {
 			[...stored.values()].filter((item) => item.uid === userId),
 		);
 	jest.mocked(prepareAttachment).mockReset().mockResolvedValue(prepared);
+	jest.mocked(removeQueuedAttachment).mockReset().mockResolvedValue();
 	send.mockReset().mockResolvedValue(landed);
 });
 
@@ -122,9 +150,6 @@ it("keeps prepared bytes offline, returns refusals, and sends on reconnect", asy
 	const createPreview = jest
 		.spyOn(URL, "createObjectURL")
 		.mockReturnValue("blob:photo");
-	const revokePreview = jest
-		.spyOn(URL, "revokeObjectURL")
-		.mockImplementation(() => {});
 	jest.mocked(prepareAttachment).mockRejectedValueOnce(refusal);
 	const { result } = await open();
 	await act(async () => {
@@ -142,12 +167,7 @@ it("keeps prepared bytes offline, returns refusals, and sends on reconnect", asy
 	expect(store.requestPersistentStorage).toHaveBeenCalledTimes(1);
 	expect(result.current.waitingFor(queued.nodeId)).toHaveLength(2);
 	expect(result.current.countForUser(uid)).toBe(2);
-	expect(result.current.previewUrls).toEqual(
-		Object.fromEntries(
-			[...stored.keys()].map((id) => [id, expect.stringMatching(/^blob:/)]),
-		),
-	);
-	expect(createPreview).toHaveBeenCalledWith(thumb);
+	expect(createPreview).not.toHaveBeenCalled();
 	expect(stored.size).toBe(2);
 	expect(send).not.toHaveBeenCalled();
 
@@ -155,16 +175,64 @@ it("keeps prepared bytes offline, returns refusals, and sends on reconnect", asy
 	await waitFor(() => expect(result.current.items).toEqual([]));
 	expect(send).toHaveBeenCalledTimes(2);
 	expect(send).toHaveBeenCalledWith(
-		queued.homeId,
-		queued.nodeId,
-		uid,
-		expect.objectContaining(prepared),
+		expect.objectContaining({
+			...prepared,
+			homeId: queued.homeId,
+			nodeId: queued.nodeId,
+			uid,
+		}),
+		expect.any(Function),
 		expect.any(Function),
 	);
 	expect(stored.size).toBe(0);
-	expect(revokePreview).toHaveBeenCalledTimes(2);
 });
 
+it("honors the persisted backoff when a sibling tab opens", async () => {
+	jest.useFakeTimers();
+	online = true;
+	stored.set(queued.id, queued);
+	send.mockRejectedValueOnce({ code: "unavailable" });
+	await open();
+	await act(async () => {});
+	expect(send).toHaveBeenCalledTimes(1);
+	await open();
+	await act(() => jest.advanceTimersByTimeAsync(retryDelay(0) - 1));
+	expect(send).toHaveBeenCalledTimes(1);
+	await act(() => jest.advanceTimersByTimeAsync(1));
+	expect(send).toHaveBeenCalledTimes(2);
+	expect(stored.size).toBe(0);
+});
+
+it("refreshes the sibling queue on enqueue and removal, scoped to the uid", async () => {
+	const first = await open();
+	const sibling = await open();
+	const anotherUser = await open(otherUid);
+	await act(async () => {
+		await first.result.current.enqueue(queued.homeId, queued.nodeId, [file]);
+	});
+	const [item] = first.result.current.items;
+	expect(sibling.result.current.waitingFor(queued.nodeId)).toEqual([item]);
+	expect(anotherUser.result.current.items).toEqual([]);
+	await act(() => sibling.result.current.remove(item.id));
+	expect(first.result.current.items).toEqual([]);
+});
+
+it("does not discard a queue row whose Storage cleanup is unfinished", async () => {
+	const item = { ...queued, cleanupPaths: ["unremoved"] };
+	stored.set(item.id, item);
+	jest
+		.mocked(removeQueuedAttachment)
+		.mockRejectedValueOnce(new Error("cleanup failed"));
+	const { result } = await open();
+	await act(async () => {
+		await expect(result.current.remove(item.id)).rejects.toThrow(
+			"cleanup failed",
+		);
+	});
+	expect(stored.get(item.id)).toEqual(item);
+	await act(() => result.current.remove(item.id));
+	expect(stored.size).toBe(0);
+});
 it("backs off a transient failure while another send is active", async () => {
 	jest.useFakeTimers();
 	stored.set(queued.id, queued);
@@ -184,6 +252,7 @@ it("backs off a transient failure while another send is active", async () => {
 		status: "waiting",
 		attempts: 1,
 		failureKey: null,
+		retryAt: Date.now() + retryDelay(0),
 	});
 	await act(() => jest.advanceTimersByTimeAsync(retryDelay(0) - 1));
 	expect(send).toHaveBeenCalledTimes(2);
@@ -192,6 +261,31 @@ it("backs off a transient failure while another send is active", async () => {
 	expect(result.current.items.map(({ id }) => id)).toEqual(["slow"]);
 	await act(async () => finish(landed));
 	expect(result.current.items).toEqual([]);
+});
+
+it("sends a durable file while the next file is still preparing", async () => {
+	online = true;
+	let finish!: (value: typeof prepared) => void;
+	jest
+		.mocked(prepareAttachment)
+		.mockResolvedValueOnce(prepared)
+		.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		);
+	const { result } = await open();
+	let batch!: ReturnType<typeof result.current.enqueue>;
+	await act(async () => {
+		batch = result.current.enqueue(queued.homeId, queued.nodeId, [file, file]);
+	});
+	expect(send).toHaveBeenCalledTimes(1);
+	await act(async () => {
+		finish(prepared);
+		await batch;
+	});
+	expect(send).toHaveBeenCalledTimes(2);
 });
 
 it("keeps permanent failures until retry or removal", async () => {
@@ -266,7 +360,7 @@ it("fills free slots without exceeding the upload limit and clears progress", as
 		totalBytes: 2,
 	} as const;
 	const finish: Array<(value: Attachment) => void> = [];
-	send.mockImplementation(async (_homeId, _nodeId, _uid, _item, progress) => {
+	send.mockImplementation(async (_item, _checkpoint, progress) => {
 		progress?.(update);
 		return new Promise<Attachment>((resolve) => finish.push(resolve));
 	});

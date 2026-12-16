@@ -84,7 +84,7 @@ export default function DeleteAccount() {
 	const view = accountDeletionView(plan, authTime, now);
 	const message = error ?? redirectError;
 	const remove = async () => {
-		if (busy.current) return;
+		if (busy.current || !user) return;
 		if (!isOnline()) {
 			setError("error.offline");
 			setConfirm(false);
@@ -105,7 +105,7 @@ export default function DeleteAccount() {
 			return;
 		}
 		try {
-			await signOut("/login?deleted=1");
+			await signOut("/login?deleted=1", user.uid);
 			router.replace("/login?deleted=1");
 		} catch {
 			setError("error.saveFailed");

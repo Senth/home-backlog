@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
 	type GestureResponderEvent,
 	Image,
+	type ImageProps,
 	Platform,
 	Pressable,
 	useWindowDimensions,
@@ -154,6 +155,37 @@ function PendingStatus({
 	);
 }
 
+function QueuedPreview({
+	blob,
+	glyph,
+	style,
+}: {
+	blob: Blob | null;
+	glyph: string;
+	style: ImageProps["style"];
+}) {
+	const [uri, setUri] = useState<string>();
+	useEffect(() => {
+		setUri(undefined);
+		if (
+			!blob ||
+			Platform.OS !== "web" ||
+			typeof URL.createObjectURL !== "function"
+		)
+			return;
+		try {
+			const url = URL.createObjectURL(blob);
+			setUri(url);
+			return () => URL.revokeObjectURL(url);
+		} catch {}
+	}, [blob]);
+	return uri ? (
+		<Image source={{ uri }} style={style} resizeMode="cover" aria-hidden />
+	) : (
+		<Icon source={glyph} size={icon.md} />
+	);
+}
+
 export function AttachmentsSection({
 	homeId,
 	node,
@@ -165,8 +197,7 @@ export function AttachmentsSection({
 	const focused = useIsFocused();
 	const online = useOnlineStatus();
 	const coarse = useCoarsePointer();
-	const { items, enqueue, retry, remove, previewUrls, progress } =
-		useUploadQueue();
+	const { items, enqueue, retry, remove, progress } = useUploadQueue();
 
 	const [urls, setUrls] = useState<Record<string, string>>({});
 	const pickQueue = useRef(Promise.resolve());
@@ -188,8 +219,12 @@ export function AttachmentsSection({
 		id: string;
 		anchor: MenuAnchor | null;
 	} | null>(null);
+	const landedIds = new Set(node.attachments.map(({ id }) => id));
 	const queued = items.filter(
-		(entry) => entry.homeId === homeId && entry.nodeId === node.id,
+		(entry) =>
+			entry.homeId === homeId &&
+			entry.nodeId === node.id &&
+			!landedIds.has(entry.id),
 	);
 	const pending = queued
 		.filter((entry) => entry.status !== "uploading")
@@ -197,7 +232,6 @@ export function AttachmentsSection({
 	const selected = pending.find((entry) => entry.id === pendingAction?.id);
 	const uploading = queued.filter((entry) => entry.status === "uploading");
 	const [lead, ...rest] = node.attachments.filter(hasImagePreview);
-	// A landed image whose thumbnail cannot resolve takes no grid slot.
 	const grid: AttachmentEntry[] = [
 		...rest.filter((entry) => urls[thumbnailPathFor(entry.path)] !== undefined),
 		...pending.filter((entry) => isImageType(entry.contentType)),
@@ -416,9 +450,11 @@ export function AttachmentsSection({
 											? "detail.attachmentsPendingFailed"
 											: "detail.attachmentsPendingWaiting",
 									);
-									const uri = isPending
-										? previewUrls[entry.id]
-										: urls[thumbnailPathFor(entry.path)];
+									const imageStyle = {
+										width: "100%",
+										height: "100%",
+										borderRadius: radius.sm,
+									} as const;
 									return (
 										<Pressable
 											key={entry.id}
@@ -441,23 +477,19 @@ export function AttachmentsSection({
 													: undefined
 											}
 										>
-											{uri !== undefined &&
-											(!isPending || entry.thumb !== null) ? (
-												<Image
-													source={{ uri }}
-													style={{
-														width: "100%",
-														height: "100%",
-														borderRadius: radius.sm,
-													}}
-													resizeMode="cover"
-													accessibilityLabel={
-														isPending ? undefined : entry.name
-													}
-													aria-hidden={isPending}
+											{isPending ? (
+												<QueuedPreview
+													blob={entry.thumb}
+													glyph="image-outline"
+													style={imageStyle}
 												/>
 											) : (
-												<Icon source="image-outline" size={icon.md} />
+												<Image
+													source={{ uri: urls[thumbnailPathFor(entry.path)] }}
+													style={imageStyle}
+													resizeMode="cover"
+													accessibilityLabel={entry.name}
+												/>
 											)}
 											{isPending ? (
 												<PendingStatus failed={failed} label={label} caption />
@@ -515,25 +547,23 @@ export function AttachmentsSection({
 				{uploading.map((entry) => {
 					const update = progress[entry.id];
 					const bytes = update?.phase === "uploading" ? update : undefined;
-					const preview = previewUrls[entry.id];
 					return (
 						<Row
 							key={entry.id}
 							left={
-								preview === undefined ? (
-									<Icon source={fileGlyph(entry.contentType)} size={icon.md} />
-								) : (
-									<Image
-										source={{ uri: preview }}
-										style={{
-											width: size.attachmentPreview,
-											height: size.attachmentPreview,
-											borderRadius: radius.sm,
-										}}
-										resizeMode="cover"
-										aria-hidden
-									/>
-								)
+								<QueuedPreview
+									blob={
+										isImageType(entry.contentType)
+											? (entry.thumb ?? entry.original)
+											: null
+									}
+									glyph={fileGlyph(entry.contentType)}
+									style={{
+										width: size.attachmentPreview,
+										height: size.attachmentPreview,
+										borderRadius: radius.sm,
+									}}
+								/>
 							}
 							title={entry.name}
 							right={

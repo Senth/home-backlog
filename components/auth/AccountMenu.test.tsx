@@ -7,10 +7,11 @@ import {
 } from "@testing-library/react-native";
 import { Provider } from "react-native-paper";
 import { AccountMenu } from "@/components/auth/AccountMenu";
+import type { QueuedUpload } from "@/models/upload-queue";
 import { lightTheme } from "@/theme";
 
 let mockIntents: unknown[] = [];
-let mockQueuedUploadCount = 0;
+let mockUploads: Pick<QueuedUpload, "uid" | "status">[] = [];
 let mockCanInstall = false;
 const mockPromptInstall = jest.fn();
 
@@ -27,7 +28,7 @@ jest.mock("react-i18next", () => ({
 		t: (key: string, values?: Record<string, unknown>) => {
 			if (values === undefined) return key;
 			const plural =
-				key === "outbox.signOutPending" || key === "uploadQueue.signOutPending"
+				typeof values.count === "number"
 					? values.count === 1
 						? "_one"
 						: "_other"
@@ -53,7 +54,7 @@ jest.mock("@/contexts/OutboxContext", () => ({
 }));
 jest.mock("@/contexts/UploadQueueContext", () => ({
 	useUploadQueue: () => ({
-		countForUser: () => mockQueuedUploadCount,
+		items: mockUploads,
 	}),
 }));
 
@@ -76,7 +77,7 @@ async function renderAccountMenu() {
 beforeEach(() => {
 	jest.useFakeTimers();
 	mockIntents = [];
-	mockQueuedUploadCount = 0;
+	mockUploads = [];
 	mockCanInstall = false;
 	mockPromptInstall.mockReset();
 });
@@ -109,13 +110,34 @@ it("shows the queued change count in sign-out dialog", async () => {
 
 it("shows the queued photo count in the sign-out dialog", async () => {
 	mockIntents = [{}];
-	mockQueuedUploadCount = 2;
+	mockUploads = [
+		{ uid: "uid-me", status: "waiting" },
+		{ uid: "uid-me", status: "uploading" },
+	];
 	await renderAccountMenu();
 	await openSignOutDialog();
 
 	expect(
 		screen.getByText(/uploadQueue\.signOutPending_other:\{"count":2\}/),
 	).toBeTruthy();
+});
+
+it("shows a separate retry notice for failed photos", async () => {
+	mockUploads = [
+		{ uid: "uid-me", status: "waiting" },
+		{ uid: "uid-me", status: "failed" },
+		{ uid: "uid-me", status: "failed" },
+		{ uid: "uid-other", status: "waiting" },
+	];
+	await renderAccountMenu();
+	await openSignOutDialog();
+
+	expect(
+		screen.getByText(/uploadQueue\.signOutPending_one:\{"count":1\}/),
+	).toBeOnTheScreen();
+	expect(
+		screen.getByText(/uploadQueue\.signOutFailed_other:\{"count":2\}/),
+	).toBeOnTheScreen();
 });
 
 it("does not show install app when installation is unavailable", async () => {

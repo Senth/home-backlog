@@ -107,7 +107,7 @@
 			"keysStorage": "A key you create for your own programs is stored as a hash. The full key is shown once, when it is created; afterwards only its name, its last four characters and when it was last used remain.",
 			"keysRequests": "Requests made with a key are handled by Cloud Functions in the EU. Google keeps its own request logs there.",
 			"deviceTitle": "On your device",
-			"deviceOffline": "The app keeps an offline copy of what you have read, so it works without a connection. It also remembers which home you had open and keeps your sign-in session. It all sits in the browser's storage and goes when you sign out or clear it.",
+			"deviceOffline": "The app keeps an offline copy of what you have read, so it works without a connection. It also remembers which home you had open and keeps your sign-in session. Those are removed from the browser when you sign out. Photos and files you added but haven't uploaded stay on this device so you can pick up where you left off when you sign in again. Clearing the browser's storage or deleting your account from this device removes them.",
 			"deviceShell": "The app itself is cached by the service worker, so it can be installed. That cache holds no personal data.",
 			"neverTitle": "What the app never does",
 			"neverBody": "No analytics, no advertising, no crash reporting beyond Google's own services, no location tracking. Nothing is sold or shared, and no company beyond Google Cloud is involved.",
@@ -268,7 +268,9 @@
 	},
 	"uploadQueue": {
 		"signOutPending_one": "{{count}} photo hasn't uploaded yet. It uploads when you sign in again on this phone.",
-		"signOutPending_other": "{{count}} photos haven't uploaded yet. They upload when you sign in again on this phone."
+		"signOutPending_other": "{{count}} photos haven't uploaded yet. They upload when you sign in again on this phone.",
+		"signOutFailed_one": "{{count}} photo couldn't upload. Choose Retry after signing in again on this phone.",
+		"signOutFailed_other": "{{count}} photos couldn't upload. Choose Retry after signing in again on this phone."
 	},
 	"error": {
 		"signOutCleanup": "Could not finish clearing this device. Reload before trying again.",

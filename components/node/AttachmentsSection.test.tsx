@@ -44,7 +44,6 @@ jest.mock("react-i18next", () => ({
 
 const mockQueue = {
 	items: [] as QueuedUpload[],
-	previewUrls: {} as Record<string, string>,
 	progress: {} as ReturnType<typeof useUploadQueue>["progress"],
 	enqueue: jest.fn<
 		ReturnType<ReturnType<typeof useUploadQueue>["enqueue"]>,
@@ -161,7 +160,6 @@ beforeEach(() => {
 	mockCoarse = false;
 	mockQueue.items = [];
 	mockQueue.progress = {};
-	mockQueue.previewUrls = {};
 	mockQueue.enqueue.mockReset().mockResolvedValue([]);
 });
 
@@ -357,7 +355,6 @@ it("shows a restored photo as waiting, then shows its upload progress and landed
 		queuedUpload({ id: "another-card", nodeId: "other" }),
 		queuedUpload({ id: "another-home", homeId: "other" }),
 	];
-	mockQueue.previewUrls = { [queued.id]: "blob:garage-thumb" };
 	const view = await render(themed());
 	expect(screen.getAllByText("detail.attachmentsPendingWaiting")).toHaveLength(
 		1,
@@ -382,12 +379,39 @@ it("shows a restored photo as waiting, then shows its upload progress and landed
 			'detail.attachmentsBytesProgress:{"done":"1 MB","total":"3 MB"}',
 		),
 	).toBeOnTheScreen();
-	mockQueue.items = [];
-	await view.rerender(themed(section([anAttachment({ name: queued.name })])));
+	await view.rerender(
+		themed(section([anAttachment({ id: queued.id, name: queued.name })])),
+	);
 	await waitFor(() =>
 		expect(screen.getByLabelText(queued.name)).toBeOnTheScreen(),
 	);
 	expect(screen.queryByText(/detail.attachmentsBytesProgress/)).toBeNull();
+	expect(screen.queryByText(queued.name)).toBeNull();
+});
+
+it("only holds previews for rendered queue photos and revokes them on removal or close", async () => {
+	jest.replaceProperty(Platform, "OS", "web");
+	const create = jest
+		.spyOn(URL, "createObjectURL")
+		.mockReturnValueOnce("blob:waiting")
+		.mockReturnValueOnce("blob:uploading");
+	const revoke = jest
+		.spyOn(URL, "revokeObjectURL")
+		.mockImplementation(() => {});
+	const waiting = queuedUpload();
+	const uploading = queuedUpload({ id: "uploading", status: "uploading" });
+	mockQueue.items = [
+		waiting,
+		uploading,
+		queuedUpload({ id: "elsewhere", nodeId: "other" }),
+	];
+	const view = await render(themed());
+	expect(create.mock.calls).toEqual([[waiting.thumb], [uploading.thumb]]);
+	mockQueue.items = [uploading];
+	await view.rerender(themed());
+	expect(revoke.mock.calls).toEqual([["blob:waiting"]]);
+	await view.unmount();
+	expect(revoke.mock.calls).toEqual([["blob:waiting"], ["blob:uploading"]]);
 });
 
 it("opens failed file actions, shows the quota reason, and retries", async () => {

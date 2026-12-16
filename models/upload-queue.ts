@@ -2,6 +2,11 @@ import type { AttachmentErrorKey } from "@/models/attachment";
 import { attachmentErrorKey } from "@/models/attachment";
 
 export type UploadQueueStatus = "waiting" | "uploading" | "failed";
+export const maxConcurrentUploads = 3;
+
+export function uploadQueueKey(uid: string): string {
+	return `upload-queue:${uid}`;
+}
 
 export interface QueuedUpload {
 	id: string;
@@ -17,6 +22,9 @@ export interface QueuedUpload {
 	attempts: number;
 	status: UploadQueueStatus;
 	failureKey: AttachmentErrorKey | null;
+	retryAt?: number;
+	storageStarted?: boolean;
+	cleanupPaths?: readonly string[];
 }
 
 export type UploadErrorKind = "transient" | "permanent";
@@ -41,6 +49,13 @@ export function classifyUploadError(error: unknown): UploadErrorClassification {
 	const transient =
 		code === "attachment-stalled" ||
 		code === "unavailable" ||
+		code === "deadline-exceeded" ||
+		code === "aborted" ||
+		code === "cancelled" ||
+		code === "unknown" ||
+		code === "internal" ||
+		code === "resource-exhausted" ||
+		code === "unauthenticated" ||
 		code === "storage/unavailable" ||
 		code === "storage/retry-limit-exceeded" ||
 		code === "retry-limit-exceeded" ||

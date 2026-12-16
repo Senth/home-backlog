@@ -8,21 +8,23 @@ import {
 	useState,
 } from "react";
 import { Platform } from "react-native";
-import { prepareAttachment, sendPreparedAttachment } from "@/data/attachments";
+import {
+	prepareAttachment,
+	removeQueuedAttachment,
+	sendPreparedAttachment,
+} from "@/data/attachments";
 import { withOutboxLock } from "@/data/outbox-store";
 import * as store from "@/data/upload-queue-store";
 import { isOnline } from "@/hooks/use-online-status";
-import {
-	type AttachmentUploadProgress,
-	isImageType,
-} from "@/models/attachment";
-import { maxConcurrentUploads } from "@/models/upload-batch";
+import type { AttachmentUploadProgress } from "@/models/attachment";
 import {
 	classifyUploadError,
 	countForUser,
 	failedFor,
+	maxConcurrentUploads,
 	type QueuedUpload,
 	retryDelay,
+	uploadQueueKey,
 	waitingFor,
 } from "@/models/upload-queue";
 
@@ -36,17 +38,13 @@ type QueueActions = {
 	retry: (id: string) => Promise<void>;
 	remove: (id: string, options?: { onlyPending: boolean }) => Promise<void>;
 };
-type QueueSnapshot = {
+type UploadQueueContextType = QueueActions & {
 	items: QueuedUpload[];
-	previewUrls: Record<string, string>;
+	progress: Record<string, AttachmentUploadProgress>;
+	waitingFor: (nodeId: string) => QueuedUpload[];
+	failedFor: (nodeId: string) => QueuedUpload[];
+	countForUser: (uid: string) => number;
 };
-type UploadQueueContextType = QueueActions &
-	QueueSnapshot & {
-		progress: Record<string, AttachmentUploadProgress>;
-		waitingFor: (nodeId: string) => QueuedUpload[];
-		failedFor: (nodeId: string) => QueuedUpload[];
-		countForUser: (uid: string) => number;
-	};
 
 const UploadQueueContext = createContext<UploadQueueContextType | undefined>(
 	undefined,
@@ -59,10 +57,7 @@ export function UploadQueueProvider({
 	uid: string;
 	children: ReactNode;
 }) {
-	const [snapshot, setSnapshot] = useState<QueueSnapshot>({
-		items: [],
-		previewUrls: {},
-	});
+	const [items, setItems] = useState<QueuedUpload[]>([]);
 	const [progress, setProgress] = useState<
 		Record<string, AttachmentUploadProgress>
 	>({});
@@ -75,81 +70,102 @@ export function UploadQueueProvider({
 		let persistenceRequested = false;
 		let wakeDrain: (() => void) | undefined;
 		let retryTimer: ReturnType<typeof setTimeout> | undefined;
-		const retryAt = new Map<string, number>();
-		const previews = new Map<string, string>();
 		const sent = new Set<string>();
-		const drainLock = `upload-queue:${uid}`;
+		const drainLock = uploadQueueKey(uid);
 		const storeLock = `${drainLock}:store`;
 		const web = Platform.OS === "web" && typeof window !== "undefined";
-
-		const publish = (items: QueuedUpload[]) => {
-			if (!live) return;
-			const ids = new Set(items.map(({ id }) => id));
-			for (const [id, url] of previews) {
-				if (ids.has(id)) continue;
-				URL.revokeObjectURL(url);
-				previews.delete(id);
-			}
-			if (web && typeof URL.createObjectURL === "function") {
-				for (const item of items) {
-					if (previews.has(item.id) || !isImageType(item.contentType)) continue;
-					try {
-						previews.set(
-							item.id,
-							URL.createObjectURL(item.thumb ?? item.original),
-						);
-					} catch {}
-				}
-			}
-			setSnapshot({ items, previewUrls: Object.fromEntries(previews) });
-		};
+		const channel =
+			web && typeof window.BroadcastChannel === "function"
+				? new window.BroadcastChannel(drainLock)
+				: undefined;
 
 		const refresh = async () => {
 			if (!live) return;
 			const items = await store.listByUid(uid).catch(() => undefined);
-			if (items) publish(items);
+			if (live && items) setItems(items);
+			return items;
 		};
-		const changeQueue = <T,>(change: () => Promise<T>) =>
+		const changeQueue = <T,>(
+			change: (
+				put: typeof store.put,
+				remove: typeof store.delete,
+			) => Promise<T>,
+		) =>
 			withOutboxLock(storeLock, async () => {
-				const result = await change();
-				await refresh();
-				return result;
+				let changed = false;
+				try {
+					return await change(
+						async (item) => {
+							await store.put(item);
+							changed = true;
+						},
+						async (id) => {
+							await store.delete(id);
+							changed = true;
+						},
+					);
+				} finally {
+					if (changed) {
+						if (channel) {
+							const sender = live
+								? channel
+								: new window.BroadcastChannel(drainLock);
+							sender.postMessage(null);
+							if (!live) sender.close();
+						}
+						await refresh();
+					}
+				}
 			});
 
 		const send = async (item: QueuedUpload) => {
 			try {
-				let next: QueuedUpload | undefined = item;
+				let uploaded = false;
+				let failure: ReturnType<typeof classifyUploadError> | undefined;
 				if (live && isOnline()) {
 					try {
 						await sendPreparedAttachment(
-							item.homeId,
-							item.nodeId,
-							uid,
 							item,
+							(changes) =>
+								changeQueue(async (put) => {
+									const current = await store.get(item.id);
+									if (!current) throw new Error("Upload was removed");
+									await put({ ...current, ...changes });
+								}),
 							(update) => {
 								if (live)
 									setProgress((current) => ({ ...current, [item.id]: update }));
 							},
 						);
 						sent.add(item.id);
-						next = undefined;
+						uploaded = true;
 					} catch (reason) {
-						const { kind, failureKey } = classifyUploadError(reason);
-						if (live)
-							next =
-								kind === "transient"
-									? { ...item, attempts: item.attempts + 1 }
-									: { ...item, status: "failed", failureKey };
+						failure = classifyUploadError(reason);
 					}
 				}
-				await changeQueue(async () => {
-					if (!next) {
-						await store.delete(item.id);
+				await changeQueue(async (put, remove) => {
+					if (uploaded) {
+						await remove(item.id);
 						sent.delete(item.id);
-					} else if (await store.get(item.id)) {
-						if (next.attempts > item.attempts)
-							retryAt.set(item.id, Date.now() + retryDelay(item.attempts));
-						await store.put(next);
+					} else {
+						const current = await store.get(item.id);
+						if (!current) return;
+						if (failure?.kind === "permanent" && live) {
+							await put({
+								...current,
+								status: "failed",
+								failureKey: failure.failureKey,
+							});
+						} else {
+							await put({
+								...current,
+								status: "waiting",
+								attempts: current.attempts + (failure ? 1 : 0),
+								retryAt: failure
+									? Date.now() + retryDelay(current.attempts)
+									: current.retryAt,
+							});
+						}
 					}
 				});
 			} finally {
@@ -159,22 +175,23 @@ export function UploadQueueProvider({
 			}
 		};
 
-		const claim = async (slots: number) => {
+		const claim = async (slots: number, put: typeof store.put) => {
 			const items = await store.listByUid(uid);
 			if (!live || !isOnline()) return [];
 			const now = Date.now();
 			const waiting = items.filter((item) => item.status === "waiting");
 			const claimed = waiting
-				.filter(({ id }) => (retryAt.get(id) ?? 0) <= now)
+				.filter(({ retryAt }) => (retryAt ?? 0) <= now)
 				.sort((a, b) => a.createdAt - b.createdAt)
 				.slice(0, slots);
 			for (const item of claimed) {
-				await store.put({ ...item, status: "uploading" });
-				retryAt.delete(item.id);
+				await put({ ...item, status: "uploading", retryAt: undefined });
 			}
 			if (claimed.length < slots) {
-				const earliest = Math.min(
-					...waiting.map(({ id }) => retryAt.get(id) ?? Infinity),
+				const earliest = waiting.reduce(
+					(soonest, { retryAt = 0 }) =>
+						retryAt > now ? Math.min(soonest, retryAt) : soonest,
+					Infinity,
 				);
 				if (earliest !== Infinity)
 					retryTimer = setTimeout(drain, Math.max(0, earliest - Date.now()));
@@ -193,13 +210,13 @@ export function UploadQueueProvider({
 			clearTimeout(retryTimer);
 			void withOutboxLock(drainLock, async () => {
 				if (!live) return;
-				await changeQueue(async () => {
+				await changeQueue(async (put, remove) => {
 					for (const item of await store.listByUid(uid)) {
 						if (sent.has(item.id)) {
-							await store.delete(item.id);
+							await remove(item.id);
 							sent.delete(item.id);
 						} else if (item.status === "uploading") {
-							await store.put({ ...item, status: "waiting" });
+							await put({ ...item, status: "waiting" });
 						}
 					}
 				});
@@ -214,7 +231,7 @@ export function UploadQueueProvider({
 						});
 						const slots = maxConcurrentUploads - active.size;
 						if (slots > 0 && isOnline()) {
-							const claimed = await changeQueue(() => claim(slots));
+							const claimed = await changeQueue((put) => claim(slots, put));
 							for (const item of claimed) {
 								const upload = send(item)
 									.catch(() => {
@@ -272,42 +289,57 @@ export function UploadQueueProvider({
 							status: "waiting",
 							failureKey: null,
 						};
-						await changeQueue(() => store.put(item));
+						await changeQueue(async (put) => {
+							if (!live) throw new Error("Upload queue is not mounted");
+							await put(item);
+						});
 						results.push({ status: "fulfilled", value: item });
+						drain();
 					} catch (reason) {
 						results.push({ status: "rejected", reason });
 					}
 				}
-				drain();
 				return results;
 			},
 			async retry(id) {
-				await changeQueue(async () => {
+				await changeQueue(async (put) => {
 					const item = await store.get(id);
 					if (item?.uid !== uid || item.status !== "failed") return;
-					await store.put({
+					await put({
 						...item,
 						status: "waiting",
 						attempts: 0,
 						failureKey: null,
+						retryAt: undefined,
 					});
 				});
 				drain();
 			},
 			async remove(id, options) {
-				await changeQueue(async () => {
+				await changeQueue(async (put, remove) => {
 					const item = await store.get(id);
 					if (item?.uid !== uid) return;
 					if (options?.onlyPending && item.status === "uploading")
 						throw new Error("Upload already started");
-					await store.delete(id);
-					retryAt.delete(id);
+					let current = item;
+					await removeQueuedAttachment(item, async (changes) => {
+						current = { ...current, ...changes };
+						await put(current);
+					});
+					await remove(id);
 				});
 			},
 		};
 
 		void withOutboxLock(storeLock, refresh);
 		drain();
+		if (channel) {
+			channel.onmessage = () => {
+				void withOutboxLock(storeLock, refresh).then((items) => {
+					if (items?.some(({ status }) => status === "waiting")) drain();
+				});
+			};
+		}
 		if (web) window.addEventListener("online", drain);
 		return () => {
 			live = false;
@@ -315,7 +347,7 @@ export function UploadQueueProvider({
 			actions.current = null;
 			clearTimeout(retryTimer);
 			if (web) window.removeEventListener("online", drain);
-			for (const url of previews.values()) URL.revokeObjectURL(url);
+			channel?.close();
 		};
 	}, [uid]);
 
@@ -334,11 +366,11 @@ export function UploadQueueProvider({
 	return (
 		<UploadQueueContext.Provider
 			value={{
-				...snapshot,
+				items,
 				progress,
-				waitingFor: (nodeId) => waitingFor(nodeId, snapshot.items),
-				failedFor: (nodeId) => failedFor(nodeId, snapshot.items),
-				countForUser: (userId) => countForUser(userId, snapshot.items),
+				waitingFor: (nodeId) => waitingFor(nodeId, items),
+				failedFor: (nodeId) => failedFor(nodeId, items),
+				countForUser: (userId) => countForUser(userId, items),
 				...queueActions,
 			}}
 		>

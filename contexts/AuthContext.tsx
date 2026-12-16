@@ -37,7 +37,7 @@ interface AuthContextType {
 	dismissRedirectError: () => void;
 	/** Exchanges a Google ID token for a Firebase session (native flow). */
 	signInWithGoogle: (idToken: string) => Promise<void>;
-	signOut: (destination?: string) => Promise<void>;
+	signOut: (destination?: string, deletedUid?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -60,13 +60,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	const [redirectError, setRedirectError] = useState<AuthErrorKey | null>(null);
 	const [cleanup, setCleanup] = useState<{
 		destination?: string;
+		deletedUid?: string;
 		resolve: () => void;
 		reject: (reason: unknown) => void;
 	} | null>(null);
 
 	useEffect(() => {
 		if (!cleanup) return;
-		void clearDeviceData(cleanup.destination).then(
+		void clearDeviceData(cleanup.destination, cleanup.deletedUid).then(
 			() => {
 				setCleanup(null);
 				cleanup.resolve();
@@ -129,9 +130,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	const signOut = useCallback(
-		(destination?: string) =>
+		(destination?: string, deletedUid?: string) =>
 			new Promise<void>((resolve, reject) => {
-				setCleanup({ resolve, reject, destination });
+				setCleanup({ resolve, reject, destination, deletedUid });
 			}),
 		[],
 	);
