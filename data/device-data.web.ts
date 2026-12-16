@@ -19,13 +19,25 @@ export async function clearDeviceData(
 	destination = "/login",
 	deletedUid?: string,
 ): Promise<void> {
-	if (deletedUid) await purgeDeletedAccountUploads(deletedUid);
-	const keys = await AsyncStorage.getAllKeys();
-	await AsyncStorage.removeMany(
-		keys.filter((key) => !key.startsWith(accountDeletionKeyPrefix)),
-	);
-	await terminate(db);
-	await clearIndexedDbPersistence(db);
-	await signOut(auth);
+	if (deletedUid) await purgeDeletedAccountUploads(deletedUid).catch(() => {});
+	try {
+		const keys = await AsyncStorage.getAllKeys();
+		await AsyncStorage.removeMany(
+			keys.filter((key) => !key.startsWith(accountDeletionKeyPrefix)),
+		);
+	} catch (error) {
+		if (!deletedUid) throw error;
+	}
+	try {
+		await terminate(db);
+		await clearIndexedDbPersistence(db);
+	} catch (error) {
+		if (!deletedUid) throw error;
+	}
+	try {
+		await signOut(auth);
+	} catch (error) {
+		if (!deletedUid) throw error;
+	}
 	window.location.replace(destination);
 }

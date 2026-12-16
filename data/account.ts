@@ -31,7 +31,7 @@ export async function deleteAccount(
 	>(functions, "deleteAccount", { timeout: 540_000 });
 	if (dryRun || !uid) return (await call({ dryRun })).data;
 	return withOutboxLock(`${accountDeletionKeyPrefix}${uid}`, async () => {
-		const intent = await beginAccountDeletion(uid);
+		const intent = await beginAccountDeletion(uid).catch(() => undefined);
 		if (!intent) return (await call({ dryRun, uid })).data;
 		const { receipt, fresh } = intent;
 		try {
@@ -43,7 +43,7 @@ export async function deleteAccount(
 				failure.code === "functions/failed-precondition" &&
 				["blocked", "recent-login"].includes(failure.message ?? "")
 			) {
-				await cancelAccountDeletion(uid, receipt);
+				await cancelAccountDeletion(uid, receipt).catch(() => {});
 			}
 			throw reason;
 		}
@@ -59,6 +59,7 @@ export async function resumeAccountDeletion(): Promise<void> {
 		const result = await check({ uid, checkDeletionReceipt: receipt }).catch(
 			() => undefined,
 		);
-		if (result?.data === true) await purgeDeletedAccountUploads(uid);
+		if (result?.data === true)
+			await purgeDeletedAccountUploads(uid).catch(() => {});
 	}
 }

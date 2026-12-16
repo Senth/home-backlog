@@ -6,8 +6,12 @@ export { purgeDeletedUploads as purgeDeletedAccountUploads } from "@/data/upload
 
 export async function clearDeviceData(
 	_destination = "/login",
-	_deletedUid?: string,
+	deletedUid?: string,
 ): Promise<void> {
-	await AsyncStorage.clear();
+	try {
+		await AsyncStorage.clear();
+	} catch (error) {
+		if (!deletedUid) throw error;
+	}
 	await signOut(auth);
 }

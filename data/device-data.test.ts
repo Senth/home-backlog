@@ -102,6 +102,15 @@ it("clears native storage before signing out without terminating its memory cach
 	expect(replace).not.toHaveBeenCalled();
 });
 
+it("signs out after native account deletion even if storage cleanup fails", async () => {
+	jest
+		.mocked(AsyncStorage.clear)
+		.mockRejectedValueOnce(new Error("cleanup failed"));
+
+	await clearNativeDeviceData("/login?deleted=1", "former-user");
+	expect(signOut).toHaveBeenCalledWith(auth);
+});
+
 it("keeps queued uploads on sign-out and purges only the deleted account's copies", async () => {
 	const deleted = { id: "deleted", uid: "former-user" } as QueuedUpload;
 	const other = { id: "remaining", uid: "other-user" } as QueuedUpload;
