@@ -905,6 +905,7 @@ for f in "${ALL_TS[@]}"; do
 	[[ "$f" == "components/ui/LaunchTimingOverlay.web.tsx" ||
 		"$f" == "hooks/use-service-worker.web.ts" ||
 		"$f" == "config/firebase.ts" ||
+		"$f" == "data/upload-queue-store.web.ts" ||
 		"$f" == data/device-data* ]] && continue
 	DEVICE_STORAGE_FILES+=("$f")
 done
