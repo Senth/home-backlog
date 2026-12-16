@@ -247,6 +247,8 @@ const lightColors = {
 	outlineVariant: neutral.nv80,
 	inverseSurface: neutral.n20,
 	inverseOnSurface: neutral.n95,
+	tileCaption: neutral.n20,
+	onTileCaption: neutral.n95,
 	// The three alpha compositions MD3 derives rather than names, re-derived on
 	// the new tones at the opacities Paper uses: `onSurface` at 12 % and 38 %,
 	// and the re-hued neutralVariant20 — `rgb(42,50,44)` — at 40 % for the
@@ -290,6 +292,8 @@ const darkColors = {
 	outlineVariant: neutral.nv30,
 	inverseSurface: neutral.n90,
 	inverseOnSurface: neutral.n20,
+	tileCaption: neutral.n10,
+	onTileCaption: neutral.n90,
 	surfaceDisabled: "rgba(219, 230, 221, 0.12)",
 	onSurfaceDisabled: "rgba(219, 230, 221, 0.38)",
 	backdrop: "rgba(42, 50, 44, 0.4)",

@@ -38,11 +38,6 @@ import { downscaleImage } from "@/utils/downscale";
  * object is uploaded to is the exact shape `storage.rules` allows — anything
  * else matches no rule, and would also inflate the home's byte counter with
  * an object nothing can list or clean up.
- *
- * **Storage has no offline queue** — unlike Firestore, an upload does not wait
- * for the shed to find signal, it fails. The caller disables the control
- * offline rather than letting a photo die in a stalled request; a half-working
- * queue is a follow-up of its own.
  */
 
 /** The one reason a refused upload carries, mapped to a sentence by the screen. */

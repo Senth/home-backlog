@@ -5,21 +5,21 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react-native";
+import { getDownloadURL } from "firebase/storage";
 import { createContext } from "react";
 import { Platform } from "react-native";
 import { Provider } from "react-native-paper";
 import { AttachmentsSection } from "@/components/node/AttachmentsSection";
-import enUS from "@/i18n/locales/en-US.json";
-import svSE from "@/i18n/locales/sv-SE.json";
-import type { AttachmentUploadProgress } from "@/models/attachment";
+import type { useUploadQueue } from "@/contexts/UploadQueueContext";
+import { deleteAttachment } from "@/data/attachments";
 import {
 	attachmentAccept,
-	homeAttachmentCeiling,
 	maxAttachmentBytes,
 	photoAccept,
 } from "@/models/attachment";
 import type { Attachment, Node } from "@/models/node";
 import { newNodeData } from "@/models/node";
+import type { QueuedUpload } from "@/models/upload-queue";
 import { lightTheme } from "@/theme";
 
 const mockScreenFocus = createContext(true);
@@ -42,25 +42,25 @@ jest.mock("react-i18next", () => ({
 	}),
 }));
 
-jest.mock("@/contexts/AuthContext", () => ({
-	useAuth: () => ({ user: { uid: "me" } }),
+const mockQueue = {
+	items: [] as QueuedUpload[],
+	previewUrls: {} as Record<string, string>,
+	progress: {} as ReturnType<typeof useUploadQueue>["progress"],
+	enqueue: jest.fn<
+		ReturnType<ReturnType<typeof useUploadQueue>["enqueue"]>,
+		Parameters<ReturnType<typeof useUploadQueue>["enqueue"]>
+	>(),
+	retry: jest.fn(async (_id: string) => {}),
+	remove: jest.fn(async (_id: string) => {}),
+};
+jest.mock("@/contexts/UploadQueueContext", () => ({
+	useUploadQueue: () => mockQueue,
 }));
 
 jest.mock("@/data/attachments", () => ({
-	uploadAttachment: jest.fn(),
-	readHomeAttachmentBytes: jest.fn(async () => 0),
 	deleteAttachment: jest.fn(async () => undefined),
 }));
-
-import { getDownloadURL } from "firebase/storage";
-import {
-	deleteAttachment,
-	readHomeAttachmentBytes,
-	uploadAttachment,
-} from "@/data/attachments";
-
 jest.mock("@/config/firebase", () => ({ db: {}, storage: {} }));
-
 jest.mock("firebase/storage", () => ({
 	getDownloadURL: jest.fn(async () => "https://files.test/object"),
 	ref: jest.fn((_storage: unknown, path: string) => ({ path })),
@@ -68,10 +68,10 @@ jest.mock("firebase/storage", () => ({
 
 let mockOnline = true;
 let mockCoarse = false;
+let mockDroppedFiles: (files: File[]) => void;
 jest.mock("@/hooks/use-pointer", () => ({
 	useCoarsePointer: () => mockCoarse,
 }));
-let mockDroppedFiles: (files: File[]) => void;
 jest.mock("@/hooks/use-file-drop", () => ({
 	useFileDrop: (_section: unknown, onFiles: (files: File[]) => void) => {
 		mockDroppedFiles = onFiles;
@@ -82,8 +82,8 @@ jest.mock("@/hooks/use-online-status", () => ({
 	useOnlineStatus: () => mockOnline,
 }));
 
-const oneMb = 1024 * 1024;
-const photoBytes = 3 * oneMb;
+const photoBytes = 3 * 1024 * 1024;
+const press = { nativeEvent: { clientX: 100, clientY: 100 } };
 
 function pickedFile(name: string, over: Partial<File> = {}): File {
 	return {
@@ -109,979 +109,433 @@ function anAttachment(over: Partial<Attachment> = {}): Attachment {
 	};
 }
 
-function aNode(attachments: Attachment[], over: Partial<Node> = {}): Node {
+function queuedUpload(over: Partial<QueuedUpload> = {}): QueuedUpload {
 	return {
+		id: "queued",
+		name: "garage.jpg",
+		uid: "me",
+		homeId: "home",
+		nodeId: "card",
+		contentType: "image/jpeg",
+		size: photoBytes,
+		original: new Blob(),
+		thumb: new Blob(),
+		status: "waiting",
+		attempts: 0,
+		failureKey: null,
+		createdAt: 1,
+		...over,
+	};
+}
+
+function section(attachments: Attachment[] = [], id = "card") {
+	const node: Node = {
 		...newNodeData({ title: "Badrummet", rank: "a0", participantIds: ["me"] }),
-		id: "card",
+		id,
 		completedAt: null,
 		createdAt: null,
 		createdBy: "me",
 		updatedAt: null,
 		attachments,
 		attachmentCount: attachments.length,
-		...over,
 	};
+	return <AttachmentsSection homeId="home" node={node} onSave={() => {}} />;
 }
 
-async function renderSection(node: Node) {
-	return await render(
-		<Provider theme={lightTheme}>
-			<AttachmentsSection homeId="home" node={node} onSave={() => {}} />
-		</Provider>,
-	);
+function themed(contents: React.ReactNode = section()) {
+	return <Provider theme={lightTheme}>{contents}</Provider>;
 }
 
-describe("AttachmentsSection", () => {
-	beforeEach(() => {
-		mockOnline = true;
-		mockCoarse = false;
-		jest.mocked(uploadAttachment).mockReset().mockResolvedValue(anAttachment());
-		jest.mocked(readHomeAttachmentBytes).mockReset().mockResolvedValue(0);
-	});
+function picker(label: string) {
+	return screen.getByRole("button", { name: `detail.${label}` });
+}
 
-	it("offers a named zone and states the limits on an empty card", async () => {
-		await renderSection(aNode([]));
+function useWebDocument(value: object) {
+	jest.replaceProperty(Platform, "OS", "web");
+	Object.defineProperty(globalThis, "document", { configurable: true, value });
+}
 
+beforeEach(() => {
+	jest.clearAllMocks();
+	mockOnline = true;
+	mockCoarse = false;
+	mockQueue.items = [];
+	mockQueue.progress = {};
+	mockQueue.previewUrls = {};
+	mockQueue.enqueue.mockReset().mockResolvedValue([]);
+});
+
+afterEach(() => {
+	jest.restoreAllMocks();
+	Reflect.deleteProperty(globalThis, "document");
+});
+
+it.each([true, false])(
+	"keeps the picker enabled with the right hint when online is %s",
+	async (online) => {
+		mockOnline = online;
+		await render(themed());
+		expect(picker("attachmentsChooseFiles")).toBeEnabled();
 		expect(screen.getByText("detail.attachments")).toBeOnTheScreen();
-		expect(
-			screen.getByRole("button", { name: "detail.attachmentsChooseFiles" }),
-		).toBeOnTheScreen();
-		expect(screen.queryByText("detail.attachmentsAddPhotos")).toBeNull();
-		expect(screen.queryByText("detail.attachmentsAddFiles")).toBeNull();
-		expect(
-			screen.getByText('detail.attachmentsLimits:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-		expect(screen.queryByText("detail.attachmentsOffline")).toBeNull();
-	});
-
-	it("offers photo and file pickers instead of a zone on coarse pointers, with limits on filled cards", async () => {
-		mockCoarse = true;
-		await renderSection(
-			aNode([anAttachment({ contentType: "application/pdf" })]),
-		);
-		expect(screen.getByText("detail.attachmentsAddPhotos")).toBeOnTheScreen();
-		expect(screen.getByText("detail.attachmentsAddFiles")).toBeOnTheScreen();
-		expect(
-			screen.queryByRole("button", { name: "detail.attachmentsChooseFiles" }),
-		).toBeNull();
-		expect(
-			screen.getByText('detail.attachmentsLimits:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-	});
-
-	it("opens both coarse pickers with multiple selection and their own accepted types", async () => {
-		mockCoarse = true;
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const inputs: {
-			type: string;
-			multiple: boolean;
-			accept: string;
-			click: jest.Mock;
-			onchange: null;
-		}[] = [];
-		Object.defineProperty(globalThis, "document", {
-			configurable: true,
-			value: {
-				createElement: jest.fn(() => {
-					const input = {
-						type: "",
-						multiple: false,
-						accept: "",
-						click: jest.fn(),
-						onchange: null,
-					};
-					inputs.push(input);
-					return input;
-				}),
-				addEventListener: jest.fn(),
-				removeEventListener: jest.fn(),
-			},
-		});
-		const view = await renderSection(aNode([]));
-		await fireEvent.press(screen.getByText("detail.attachmentsAddPhotos"));
-		await fireEvent.press(screen.getByText("detail.attachmentsAddFiles"));
-		expect(inputs).toMatchObject([
-			{ type: "file", multiple: true, accept: photoAccept },
-			{ type: "file", multiple: true, accept: attachmentAccept },
-		]);
-		expect(inputs.every(({ click }) => click.mock.calls.length === 1)).toBe(
-			true,
-		);
-		await view.unmount();
-		Platform.OS = original;
-		Reflect.deleteProperty(globalThis, "document");
-	});
-
-	it("disables both coarse pickers offline and replaces the limits sentence", async () => {
-		mockCoarse = true;
-		mockOnline = false;
-		await renderSection(aNode([]));
-		expect(
-			screen.getByRole("button", { name: "detail.attachmentsAddPhotos" }),
-		).toBeDisabled();
-		expect(
-			screen.getByRole("button", { name: "detail.attachmentsAddFiles" }),
-		).toBeDisabled();
-		expect(screen.getByText("detail.attachmentsOffline")).toBeOnTheScreen();
-		expect(screen.queryByText(/detail.attachmentsLimits/)).toBeNull();
-	});
-
-	it("keeps both coarse pickers enabled and shows progress while uploading", async () => {
-		mockCoarse = true;
-		let progress!: (value: AttachmentUploadProgress) => void;
-		let finish!: (value: Attachment) => void;
-		(uploadAttachment as jest.Mock).mockImplementation(
-			(_home, _node, _uid, _file, onProgress) => {
-				progress = onProgress;
-				return new Promise((resolve) => {
-					finish = resolve;
-				});
-			},
-		);
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles([pickedFile("photo.jpg")]);
-		});
-		expect(readHomeAttachmentBytes).toHaveBeenCalledWith("home");
-		expect(
-			screen.getByRole("button", { name: "detail.attachmentsAddPhotos" }),
-		).toBeEnabled();
-		expect(
-			screen.getByRole("button", { name: "detail.attachmentsAddFiles" }),
-		).toBeEnabled();
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":0,"total":1}'),
-		).toBeOnTheScreen();
-		expect(screen.getByText("photo.jpg")).toBeOnTheScreen();
-		await act(async () =>
-			progress({
-				phase: "uploading",
-				bytesTransferred: oneMb,
-				totalBytes: 2 * oneMb,
-			}),
-		);
-		expect(
-			screen.getByText(
-				'detail.attachmentsBytesProgress:{"done":"1 MB","total":"2 MB"}',
-			),
-		).toBeOnTheScreen();
-		await act(async () => finish(anAttachment()));
-		expect(screen.queryByText("photo.jpg")).toBeNull();
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":1}'),
-		).toBeOnTheScreen();
-	});
-
-	it("opens the file picker and reads its selection before onchange returns", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const click = jest.fn();
-		const file = pickedFile("picker.jpg");
-		const input = {
-			click,
-			type: "",
-			multiple: false,
-			accept: "",
-			onchange: null as (() => void) | null,
-			files: [file],
-		};
-		const createElement = jest.fn(() => input);
-		Object.defineProperty(globalThis, "document", {
-			configurable: true,
-			value: {
-				createElement,
-				addEventListener: jest.fn(),
-				removeEventListener: jest.fn(),
-			},
-		});
-		const view = await renderSection(aNode([]));
-		await fireEvent.press(
-			screen.getByRole("button", { name: "detail.attachmentsChooseFiles" }),
-		);
-		expect(createElement).toHaveBeenCalledWith("input");
-		expect(click).toHaveBeenCalledTimes(1);
-		expect(input).toMatchObject({
-			type: "file",
-			multiple: true,
-			accept: attachmentAccept,
-		});
-		await act(async () => {
-			input.onchange?.();
-			expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
-			expect(uploadAttachment).not.toHaveBeenCalled();
-		});
-		expect(jest.mocked(uploadAttachment).mock.calls[0]?.[3].blob).not.toBe(
-			file,
-		);
-		await view.unmount();
-		Platform.OS = original;
-		Reflect.deleteProperty(globalThis, "document");
-	});
-
-	it("pastes only into the focused pane while both attachment sections stay mounted", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const listeners = new Set<(event: ClipboardEvent) => void>();
-		Object.defineProperty(globalThis, "document", {
-			configurable: true,
-			value: {
-				addEventListener: (
-					type: string,
-					listener: (event: ClipboardEvent) => void,
-				) => {
-					if (type === "paste") listeners.add(listener);
-				},
-				removeEventListener: (
-					type: string,
-					listener: (event: ClipboardEvent) => void,
-				) => {
-					if (type === "paste") listeners.delete(listener);
-				},
-			},
-		});
-		const panes = (focused: string | null) => (
-			<Provider theme={lightTheme}>
-				{["projects", "locations"].map((id) => (
-					<mockScreenFocus.Provider key={id} value={focused === id}>
-						<AttachmentsSection
-							homeId="home"
-							node={aNode([], { id })}
-							onSave={() => {}}
-						/>
-					</mockScreenFocus.Provider>
-				))}
-			</Provider>
-		);
-		const file = pickedFile("photo.jpg");
-		const paste = {
-			clipboardData: { files: [file] },
-			preventDefault: jest.fn(),
-		} as unknown as ClipboardEvent;
-		jest.mocked(uploadAttachment).mockResolvedValue(anAttachment());
-		const view = await render(panes("projects"));
-		try {
-			for (const id of ["projects", "locations"]) {
-				await view.rerender(panes(id));
-				await act(async () => {
-					for (const listener of [...listeners]) listener(paste);
-					expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
-				});
-				expect(uploadAttachment).toHaveBeenCalledTimes(1);
-				expect(uploadAttachment).toHaveBeenCalledWith(
-					"home",
-					id,
-					"me",
-					expect.objectContaining({
-						name: file.name,
-						contentType: file.type,
-						size: file.size,
-						blob: expect.any(File),
-					}),
-					expect.any(Function),
-					expect.any(Function),
-					0,
-				);
-				jest.mocked(uploadAttachment).mockClear();
-				jest.mocked(file.arrayBuffer).mockClear();
-			}
-			await view.rerender(panes(null));
-			expect(listeners.size).toBe(0);
-		} finally {
-			await view.unmount();
-			Platform.OS = original;
-			Reflect.deleteProperty(globalThis, "document");
-		}
-		expect(listeners.size).toBe(0);
-	});
-
-	it("leads with the first image and grids the rest three across", async () => {
-		const images = ["ett", "två", "fyra", "fem"].map((id) =>
-			anAttachment({
-				id,
-				path: `homes/home/nodes/node/${id}`,
-				name: `${id}.jpg`,
-			}),
-		);
-		const documents = [
-			anAttachment({
-				id: "kalkyl",
-				name: "kalkyl.pdf",
-				contentType: "application/pdf",
-			}),
-		];
-		await renderSection(aNode([...images, ...documents]));
-
-		// Four images: the lead full width, then one row of three — a shorter
-		// row keeps the tile size, never stretching. The tiles arrive when the
-		// download URLs have resolved.
-		await waitFor(() => {
-			expect(screen.getByLabelText("ett.jpg")).toBeOnTheScreen();
-		});
-		expect(screen.getByLabelText("fyra.jpg")).toBeOnTheScreen();
-		expect(screen.getByLabelText("fem.jpg")).toBeOnTheScreen();
-
-		// A document is a row of its own, named and sized — not a tile.
-		expect(screen.getByText("kalkyl.pdf")).toBeOnTheScreen();
-		expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
-	});
-
-	it("renders an undecodable JPEG as a file row without requesting image URLs", async () => {
-		const attachment = anAttachment({
-			id: "corrupt",
-			path: "homes/home/nodes/node/corrupt",
-			name: "corrupt.jpg",
-			hasThumbnail: false,
-		});
-		await renderSection(aNode([attachment]));
-		expect(screen.getByText("corrupt.jpg")).toBeOnTheScreen();
-		expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
-		expect(screen.queryByLabelText("corrupt.jpg")).toBeNull();
-		expect(getDownloadURL).not.toHaveBeenCalled();
-		expect(screen.queryByLabelText("detail.attachmentsModeChange")).toBeNull();
-		await fireEvent.press(screen.getByText("corrupt.jpg"));
-		await waitFor(() => {
+		if (online) {
 			expect(
-				screen.getByLabelText("detail.attachmentsDownload"),
+				screen.getByText('detail.attachmentsLimits:{"limit":"20 megabytes"}'),
 			).toBeOnTheScreen();
-		});
-		expect(screen.getByLabelText("detail.attachmentsDelete")).toBeOnTheScreen();
-		expect(screen.queryByLabelText("detail.attachmentsHero")).toBeNull();
-		expect(screen.queryByLabelText("corrupt.jpg")).toBeNull();
-		expect(getDownloadURL).not.toHaveBeenCalled();
+			expect(screen.queryByText("detail.attachmentsOffline")).toBeNull();
+		} else {
+			expect(screen.getByText("detail.attachmentsOffline")).toBeOnTheScreen();
+			expect(screen.queryByText(/detail.attachmentsLimits/)).toBeNull();
+		}
+	},
+);
+
+it("opens both coarse pickers offline and copies selected bytes before the handler returns", async () => {
+	mockCoarse = true;
+	mockOnline = false;
+	const file = pickedFile("picker.jpg");
+	const createElement = jest.fn(() => ({
+		click: jest.fn(),
+		type: "",
+		multiple: false,
+		accept: "",
+		onchange: null as (() => void) | null,
+		files: [file],
+	}));
+	useWebDocument({
+		createElement,
+		addEventListener: jest.fn(),
+		removeEventListener: jest.fn(),
 	});
+	const view = await render(themed());
+	await fireEvent.press(picker("attachmentsAddPhotos"));
+	await fireEvent.press(picker("attachmentsAddFiles"));
+	expect(picker("attachmentsAddPhotos")).toBeEnabled();
+	expect(picker("attachmentsAddFiles")).toBeEnabled();
+	expect(
+		screen.queryByRole("button", { name: "detail.attachmentsChooseFiles" }),
+	).toBeNull();
+	expect(screen.getByText("detail.attachmentsOffline")).toBeOnTheScreen();
+	const inputs = createElement.mock.results.map(({ value }) => value);
+	expect(inputs).toMatchObject([
+		{ type: "file", multiple: true, accept: photoAccept },
+		{ type: "file", multiple: true, accept: attachmentAccept },
+	]);
+	const [photo, files] = inputs;
+	expect(photo?.click).toHaveBeenCalledTimes(1);
+	expect(files?.click).toHaveBeenCalledTimes(1);
+	await act(async () => {
+		photo?.onchange?.();
+		expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
+	});
+	expect(mockQueue.enqueue).toHaveBeenCalledWith("home", "card", [
+		{
+			name: file.name,
+			size: file.size,
+			contentType: file.type,
+			blob: expect.any(File),
+		},
+	]);
+	expect(mockQueue.enqueue.mock.calls[0]?.[2][0]?.blob).not.toBe(file);
+	await view.unmount();
+});
 
-	it("asks Storage for a missing thumbnail once, and leaves no slot for it", async () => {
-		// A unique path, because `urlOf`'s cache is module-level and outlives
-		// a test.
-		const missingThumb = "homes/home/nodes/node/trasig.jpg_thumb.jpg";
-		(getDownloadURL as jest.Mock).mockImplementation(
-			async (target: { path: string }) => {
-				if (target.path === missingThumb) {
-					throw Object.assign(new Error("No such object"), {
-						code: "storage/object-not-found",
-					});
-				}
-				return "https://files.test/object";
-			},
+it("pastes offline only into the focused pane", async () => {
+	const listeners = new Set<(event: ClipboardEvent) => void>();
+	useWebDocument({
+		addEventListener: (
+			type: string,
+			listener: (event: ClipboardEvent) => void,
+		) => {
+			if (type === "paste") listeners.add(listener);
+		},
+		removeEventListener: (
+			type: string,
+			listener: (event: ClipboardEvent) => void,
+		) => {
+			if (type === "paste") listeners.delete(listener);
+		},
+	});
+	mockOnline = false;
+	const panes = (focused: string | null) =>
+		themed(
+			["projects", "locations"].map((id) => (
+				<mockScreenFocus.Provider key={id} value={focused === id}>
+					{section([], id)}
+				</mockScreenFocus.Provider>
+			)),
 		);
-		const images = [
-			anAttachment({
-				id: "ett",
-				path: "homes/home/nodes/node/ett.jpg",
-				name: "ett.jpg",
-			}),
-			anAttachment({
-				id: "trasig",
-				path: "homes/home/nodes/node/trasig.jpg",
-				name: "trasig.jpg",
-			}),
-		];
-		const view = await renderSection(aNode(images));
-
-		await waitFor(() => {
-			expect(screen.getByLabelText("ett.jpg")).toBeOnTheScreen();
+	const file = pickedFile("paste.jpg");
+	const paste = {
+		clipboardData: { files: [file] },
+		preventDefault: jest.fn(),
+	} as unknown as ClipboardEvent;
+	const view = await render(panes("projects"));
+	for (const id of ["projects", "locations"]) {
+		await view.rerender(panes(id));
+		await act(async () => {
+			for (const listener of listeners) listener(paste);
+			expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
 		});
-		// The drawable one grids; the one whose thumbnail has no object takes
-		// no slot at all, the way the card face draws it.
+		expect(mockQueue.enqueue).toHaveBeenCalledTimes(1);
+		expect(mockQueue.enqueue).toHaveBeenCalledWith(
+			"home",
+			id,
+			expect.any(Array),
+		);
+		mockQueue.enqueue.mockClear();
+		jest.mocked(file.arrayBuffer).mockClear();
+	}
+	await view.rerender(panes(null));
+	expect(listeners.size).toBe(0);
+	await view.unmount();
+});
+
+it("finishes overlapping offline drops in pick order after the section unmounts", async () => {
+	let finishCopy!: (bytes: ArrayBuffer) => void;
+	const first = pickedFile("first.jpg", {
+		arrayBuffer: jest.fn(
+			() =>
+				new Promise((resolve) => {
+					finishCopy = resolve;
+				}),
+		),
+	});
+	const second = pickedFile("second.jpg");
+	mockOnline = false;
+	const view = await render(themed());
+	await act(async () => {
+		mockDroppedFiles([first]);
+		mockDroppedFiles([second]);
+	});
+	expect(second.arrayBuffer).toHaveBeenCalledTimes(1);
+	expect(mockQueue.enqueue).not.toHaveBeenCalled();
+	await view.unmount();
+	await act(async () => finishCopy(new ArrayBuffer(photoBytes)));
+	expect(
+		mockQueue.enqueue.mock.calls.map(([, , files]) => files[0]?.name),
+	).toEqual(["first.jpg", "second.jpg"]);
+});
+
+it("shows refusals without queueing invalid copies, even with repeated names", async () => {
+	const invalid = pickedFile("same.jpg", { type: "application/zip" });
+	const oversized = pickedFile("big.jpg", { size: maxAttachmentBytes });
+	const unreadable = pickedFile("same.jpg", {
+		arrayBuffer: jest.fn().mockRejectedValue(new Error("NotReadableError")),
+	});
+	const valid = pickedFile("valid.jpg");
+	mockQueue.enqueue.mockResolvedValue([
+		{ status: "rejected", reason: new Error("Cannot save") },
+	]);
+	await render(themed());
+	await act(async () =>
+		mockDroppedFiles([invalid, oversized, unreadable, valid]),
+	);
+	expect(invalid.arrayBuffer).not.toHaveBeenCalled();
+	expect(oversized.arrayBuffer).not.toHaveBeenCalled();
+	expect(mockQueue.enqueue).toHaveBeenCalledWith("home", "card", [
+		expect.objectContaining({ name: valid.name }),
+	]);
+	expect(screen.getAllByText("same.jpg")).toHaveLength(2);
+	for (const key of [
+		"attachmentsWrongType",
+		"attachmentsTooLarge",
+		"attachmentsUnreadable",
+		"attachmentsFailed",
+	]) {
+		expect(
+			screen.getByText(`detail.${key}:{"limit":"20 megabytes"}`),
+		).toBeOnTheScreen();
+	}
+});
+
+it("shows a restored photo as waiting, then shows its upload progress and landed image", async () => {
+	const queued = queuedUpload();
+	mockOnline = false;
+	mockCoarse = true;
+	mockQueue.items = [
+		queued,
+		queuedUpload({ id: "another-card", nodeId: "other" }),
+		queuedUpload({ id: "another-home", homeId: "other" }),
+	];
+	mockQueue.previewUrls = { [queued.id]: "blob:garage-thumb" };
+	const view = await render(themed());
+	expect(screen.getAllByText("detail.attachmentsPendingWaiting")).toHaveLength(
+		1,
+	);
+	expect(screen.queryByLabelText("detail.attachmentsModeChange")).toBeNull();
+	mockOnline = true;
+	mockQueue.items = [{ ...queued, status: "uploading" }];
+	mockQueue.progress = {
+		[queued.id]: {
+			phase: "uploading",
+			bytesTransferred: photoBytes / 3,
+			totalBytes: photoBytes,
+		},
+	};
+	await view.rerender(themed());
+	expect(picker("attachmentsAddPhotos")).toBeEnabled();
+	expect(picker("attachmentsAddFiles")).toBeEnabled();
+	expect(screen.queryByText("detail.attachmentsPendingWaiting")).toBeNull();
+	expect(screen.getByText(queued.name)).toBeOnTheScreen();
+	expect(
+		screen.getByText(
+			'detail.attachmentsBytesProgress:{"done":"1 MB","total":"3 MB"}',
+		),
+	).toBeOnTheScreen();
+	mockQueue.items = [];
+	await view.rerender(themed(section([anAttachment({ name: queued.name })])));
+	await waitFor(() =>
+		expect(screen.getByLabelText(queued.name)).toBeOnTheScreen(),
+	);
+	expect(screen.queryByText(/detail.attachmentsBytesProgress/)).toBeNull();
+});
+
+it("opens failed file actions, shows the quota reason, and retries", async () => {
+	const entry = queuedUpload({
+		name: "garage.pdf",
+		contentType: "application/pdf",
+		status: "failed",
+		failureKey: "detail.attachmentsQuota",
+	});
+	mockQueue.items = [entry];
+	await render(themed());
+	expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
+	expect(
+		screen.getByText(/attachmentsPendingFailureReason.*attachmentsQuota/),
+	).toBeOnTheScreen();
+	expect(screen.getByText("detail.attachmentsInventoryOpen")).toBeOnTheScreen();
+	await fireEvent.press(screen.getByText(entry.name), press);
+	expect(
+		screen.getAllByText(/attachmentsPendingFailureReason.*attachmentsQuota/),
+	).toHaveLength(2);
+	expect(screen.queryByText("detail.attachmentsDownload")).toBeNull();
+	expect(screen.queryByText("detail.attachmentsHero")).toBeNull();
+	await fireEvent.press(screen.getByText("detail.attachmentsRetry"));
+	expect(mockQueue.retry).toHaveBeenCalledWith(entry.id);
+});
+
+it("offers only Remove for a waiting photo and waits for confirmation", async () => {
+	const entry = queuedUpload();
+	mockQueue.items = [entry];
+	await render(themed());
+	await fireEvent.press(
+		screen.getByRole("button", {
+			name: /garage.jpg.*attachmentsPendingWaiting/,
+		}),
+		press,
+	);
+	expect(screen.queryByText("detail.attachmentsRetry")).toBeNull();
+	await fireEvent.press(screen.getByText("detail.attachmentsRemovePending"));
+	expect(
+		screen.getByText("detail.attachmentsRemovePendingTitle"),
+	).toBeOnTheScreen();
+	expect(
+		screen.getByText("detail.attachmentsRemovePendingBody"),
+	).toBeOnTheScreen();
+	expect(mockQueue.remove).not.toHaveBeenCalled();
+	await fireEvent.press(screen.getByText("detail.attachmentsRemovePending"));
+	expect(mockQueue.remove).toHaveBeenCalledWith(entry.id, {
+		onlyPending: true,
+	});
+	expect(deleteAttachment).not.toHaveBeenCalled();
+});
+
+it("draws the landed images and sizes documents", async () => {
+	const images = ["ett", "två", "fyra", "fem"].map((id) =>
+		anAttachment({
+			id,
+			path: `homes/home/nodes/node/${id}`,
+			name: `${id}.jpg`,
+		}),
+	);
+	const pdf = anAttachment({
+		id: "kalkyl",
+		name: "kalkyl.pdf",
+		contentType: "application/pdf",
+	});
+	await render(themed(section([...images, pdf])));
+	await waitFor(() =>
+		expect(screen.getByLabelText("ett.jpg")).toBeOnTheScreen(),
+	);
+	expect(screen.getByLabelText("fyra.jpg")).toBeOnTheScreen();
+	expect(screen.getByLabelText("fem.jpg")).toBeOnTheScreen();
+	expect(screen.getByText("kalkyl.pdf")).toBeOnTheScreen();
+	expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
+});
+
+it("renders an undecodable landed JPEG as a file with no hero action", async () => {
+	const attachment = anAttachment({ name: "corrupt.jpg", hasThumbnail: false });
+	await render(themed(section([attachment])));
+	expect(screen.getByText("3 megabytes")).toBeOnTheScreen();
+	expect(screen.queryByLabelText("corrupt.jpg")).toBeNull();
+	expect(screen.queryByLabelText("detail.attachmentsModeChange")).toBeNull();
+	await fireEvent.press(screen.getByText("corrupt.jpg"));
+	await waitFor(() =>
+		expect(
+			screen.getByLabelText("detail.attachmentsDownload"),
+		).toBeOnTheScreen(),
+	);
+	expect(screen.getByLabelText("detail.attachmentsDelete")).toBeOnTheScreen();
+	expect(screen.queryByLabelText("detail.attachmentsHero")).toBeNull();
+	expect(getDownloadURL).not.toHaveBeenCalled();
+});
+
+it("asks Storage once for a missing thumbnail and leaves no tile", async () => {
+	const missingThumb = "homes/home/nodes/node/trasig.jpg_thumb.jpg";
+	jest.mocked(getDownloadURL).mockImplementation(async (target) => {
+		if ((target as unknown as { path: string }).path === missingThumb) {
+			throw Object.assign(new Error("No such object"), {
+				code: "storage/object-not-found",
+			});
+		}
+		return "https://files.test/object";
+	});
+	const photos = [
+		anAttachment(),
+		anAttachment({
+			id: "trasig",
+			path: "homes/home/nodes/node/trasig.jpg",
+			name: "trasig.jpg",
+		}),
+	];
+	try {
+		const view = await render(themed(section(photos)));
+		await waitFor(() =>
+			expect(screen.getByLabelText(photos[0]?.name ?? "")).toBeOnTheScreen(),
+		);
 		expect(screen.queryByLabelText("trasig.jpg")).toBeNull();
-
-		const askedFor = () =>
-			(getDownloadURL as jest.Mock).mock.calls.filter(
-				([target]) => target.path === missingThumb,
-			).length;
-		expect(askedFor()).toBe(1);
-
-		// A node write re-runs the fetch, but the shared cache keeps the
-		// not-found rejection — one 404 per session, not one per write.
-		await view.rerender(
-			<Provider theme={lightTheme}>
-				<AttachmentsSection
-					homeId="home"
-					node={aNode(images)}
-					onSave={() => {}}
-				/>
-			</Provider>,
-		);
-		await waitFor(() => {
-			expect(screen.getByLabelText("ett.jpg")).toBeOnTheScreen();
-		});
-		expect(askedFor()).toBe(1);
-
-		(getDownloadURL as jest.Mock).mockImplementation(
-			async () => "https://files.test/object",
-		);
-	});
-
-	it("disables the way in offline, and says why", async () => {
-		mockOnline = false;
-		await renderSection(aNode([]));
-
+		await view.rerender(themed(section([...photos])));
 		expect(
-			screen.getByRole("button", { name: "detail.attachmentsChooseFiles" }),
-		).toBeDisabled();
-		expect(screen.getByText("detail.attachmentsOffline")).toBeOnTheScreen();
-	});
-
-	it("shows five rows, keeps failures, lands files, and appends picks mid-batch", async () => {
-		const uploads: {
-			name: string;
-			progress: (value: AttachmentUploadProgress) => void;
-			resolve: (value: Attachment) => void;
-			reject: (reason: unknown) => void;
-		}[] = [];
-		(uploadAttachment as jest.Mock).mockImplementation(
-			(_home, _node, _uid, file, onProgress) =>
-				new Promise((resolve, reject) => {
-					uploads.push({
-						name: file.name,
-						progress: onProgress,
-						resolve,
-						reject,
-					});
-				}),
-		);
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles(
-				["one.jpg", "two.jpg", "three.jpg", "four.jpg", "five.jpg"].map(
-					(name) => pickedFile(name),
+			jest
+				.mocked(getDownloadURL)
+				.mock.calls.filter(
+					([target]) =>
+						(target as unknown as { path: string }).path === missingThumb,
 				),
-			);
-		});
-		await waitFor(() => expect(uploads).toHaveLength(3));
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":0,"total":5}'),
-		).toBeOnTheScreen();
-		for (const name of [
-			"one.jpg",
-			"two.jpg",
-			"three.jpg",
-			"four.jpg",
-			"five.jpg",
-		])
-			expect(screen.getByText(name)).toBeOnTheScreen();
-		expect(screen.getAllByText("detail.attachmentsPreparing")).toHaveLength(3);
-		expect(screen.getAllByText("detail.attachmentsWaiting")).toHaveLength(2);
+		).toHaveLength(1);
+	} finally {
+		jest.mocked(getDownloadURL).mockResolvedValue("https://files.test/object");
+	}
+});
 
-		await act(async () =>
-			uploads[0]?.progress({
-				phase: "uploading",
-				bytesTransferred: 1.2 * oneMb,
-				totalBytes: 2.8 * oneMb,
-			}),
-		);
-		expect(
-			screen.getByText(
-				'detail.attachmentsBytesProgress:{"done":"1.2 MB","total":"2.8 MB"}',
-			),
-		).toBeOnTheScreen();
-		await act(async () => uploads[0]?.reject({ code: "attachment-type" }));
-		await waitFor(() => expect(uploads).toHaveLength(4));
-		expect(screen.getByText("one.jpg")).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsWrongType:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-		await act(async () => uploads[1]?.resolve(anAttachment()));
-		await waitFor(() => expect(uploads).toHaveLength(5));
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":5}'),
-		).toBeOnTheScreen();
-		expect(screen.queryByText("two.jpg")).toBeNull();
-
-		await act(async () => {
-			mockDroppedFiles([pickedFile("six.jpg")]);
-		});
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":6}'),
-		).toBeOnTheScreen();
-		expect(screen.getByText("six.jpg")).toBeOnTheScreen();
-
-		await act(async () => uploads[2]?.resolve(anAttachment()));
-		await waitFor(() => expect(uploads).toHaveLength(6));
-		await act(async () => uploads[3]?.resolve(anAttachment()));
-		await act(async () => uploads[4]?.resolve(anAttachment()));
-		await act(async () => uploads[5]?.resolve(anAttachment()));
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":5,"total":6}'),
-		).toBeOnTheScreen();
-		expect(screen.getByText("one.jpg")).toBeOnTheScreen();
-		expect(screen.queryByText("six.jpg")).toBeNull();
-	});
-
-	it("keeps an unreadable file as a failed row without a preview or upload", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const create = jest.spyOn(URL, "createObjectURL");
-		const file = pickedFile("unreadable.jpg", {
-			arrayBuffer: jest.fn().mockRejectedValue(new Error("NotReadableError")),
-		});
-		try {
-			await renderSection(aNode([]));
-			await act(async () => mockDroppedFiles([file]));
-			expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
-			expect(screen.getByText("unreadable.jpg")).toBeOnTheScreen();
-			expect(
-				screen.getByText(
-					'detail.attachmentsUnreadable:{"limit":"20 megabytes"}',
-				),
-			).toBeOnTheScreen();
-			expect(create).not.toHaveBeenCalled();
-			expect(uploadAttachment).not.toHaveBeenCalled();
-		} finally {
-			Platform.OS = original;
-			create.mockRestore();
-		}
-	});
-
-	it("reads picked bytes synchronously and uploads and previews only the copy", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const create = jest
-			.spyOn(URL, "createObjectURL")
-			.mockReturnValue("blob:copy");
-		jest.mocked(uploadAttachment).mockReturnValue(new Promise(() => {}));
-		let finishCopy!: (bytes: ArrayBuffer) => void;
-		const bytes = new Uint8Array([1, 2, 3]).buffer;
-		const file = pickedFile("copy.jpg", {
-			size: bytes.byteLength,
-			arrayBuffer: jest.fn(
-				() =>
-					new Promise((resolve) => {
-						finishCopy = resolve;
-					}),
-			),
-		});
-		try {
-			await renderSection(aNode([]));
-			await act(async () => {
-				mockDroppedFiles([file]);
-				expect(file.arrayBuffer).toHaveBeenCalledTimes(1);
-				expect(uploadAttachment).not.toHaveBeenCalled();
-				expect(readHomeAttachmentBytes).not.toHaveBeenCalled();
-			});
-			await act(async () => finishCopy(bytes));
-			const copy = jest.mocked(uploadAttachment).mock.calls[0]?.[3].blob;
-			expect(copy).toBeInstanceOf(File);
-			expect(copy).not.toBe(file);
-			expect(copy).toMatchObject({
-				name: file.name,
-				type: file.type,
-				size: bytes.byteLength,
-				lastModified: file.lastModified,
-			});
-			expect(create).toHaveBeenCalledWith(copy);
-			expect(await copy?.arrayBuffer()).toEqual(bytes);
-		} finally {
-			Platform.OS = original;
-			create.mockRestore();
-		}
-	});
-
-	it("serializes overlapping picks and keeps copy completion order out of one batch", async () => {
-		const resolveCopies: ((bytes: ArrayBuffer) => void)[] = [];
-		const picks = ["first.jpg", "second.jpg", "third.jpg"].map((name) =>
-			pickedFile(name, {
-				arrayBuffer: jest.fn(
-					() => new Promise((resolve) => resolveCopies.push(resolve)),
-				),
-			}),
-		);
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles(picks.slice(0, 2));
-			mockDroppedFiles(picks.slice(2));
-			expect(
-				picks.every(
-					(file) => jest.mocked(file.arrayBuffer).mock.calls.length === 1,
-				),
-			).toBe(true);
-		});
-		await act(async () => {
-			resolveCopies[2]?.(new ArrayBuffer(1));
-			resolveCopies[1]?.(new ArrayBuffer(1));
-		});
-		expect(uploadAttachment).not.toHaveBeenCalled();
-		await act(async () => resolveCopies[0]?.(new ArrayBuffer(1)));
-		expect(
-			jest.mocked(uploadAttachment).mock.calls.map((call) => call[3].name),
-		).toEqual(["first.jpg", "second.jpg", "third.jpg"]);
-		expect(readHomeAttachmentBytes).toHaveBeenCalledTimes(1);
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":3,"total":3}'),
-		).toBeOnTheScreen();
-	});
-
-	it("refuses type and size before reading any picked bytes", async () => {
-		const picks = [
-			pickedFile("archive.zip", { type: "application/zip" }),
-			pickedFile("large.jpg", { size: maxAttachmentBytes }),
-		];
-		await renderSection(aNode([]));
-		await act(async () => mockDroppedFiles(picks));
-		for (const file of picks) expect(file.arrayBuffer).not.toHaveBeenCalled();
-		expect(uploadAttachment).not.toHaveBeenCalled();
-		expect(
-			screen.getByText('detail.attachmentsWrongType:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsTooLarge:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-	});
-
-	it("fails queued picks when reading the home quota fails instead of leaving them waiting", async () => {
-		jest
-			.mocked(readHomeAttachmentBytes)
-			.mockRejectedValue(new Error("Quota unavailable"));
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles([pickedFile("first.jpg")]);
-			mockDroppedFiles([pickedFile("second.jpg")]);
-		});
-		expect(
-			screen.getAllByText('detail.attachmentsFailed:{"limit":"20 megabytes"}'),
-		).toHaveLength(2);
-		expect(screen.queryByText("detail.attachmentsWaiting")).toBeNull();
-		expect(uploadAttachment).not.toHaveBeenCalled();
-	});
-
-	it("shows quota refusal under its file and offers the inventory", async () => {
-		jest
-			.mocked(readHomeAttachmentBytes)
-			.mockResolvedValue(homeAttachmentCeiling - photoBytes);
-		jest
-			.mocked(uploadAttachment)
-			.mockRejectedValue({ code: "attachment-type" });
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles(
-				["fits.jpg", "over-quota.jpg"].map((name) => pickedFile(name)),
-			);
-		});
-		expect(screen.getByText("fits.jpg")).toBeOnTheScreen();
-		expect(screen.getByText("over-quota.jpg")).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsQuota:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-		expect(
-			screen.getByText("detail.attachmentsInventoryOpen"),
-		).toBeOnTheScreen();
-	});
-
-	it("restores a landed row when its local Firestore write is rejected later", async () => {
-		let onError!: (reason: unknown) => void;
-		(uploadAttachment as jest.Mock).mockImplementation(
-			(_home, _node, _uid, _file, _onProgress, onLateError) => {
-				onError = onLateError;
-				return Promise.resolve(anAttachment());
-			},
-		);
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles([pickedFile("late.jpg")]);
-		});
-		await waitFor(() =>
-			expect(
-				screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":1}'),
-			).toBeOnTheScreen(),
-		);
-		expect(screen.queryByText("late.jpg")).toBeNull();
-
-		await act(async () => onError({ code: "storage/unauthorized" }));
-
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":0,"total":1}'),
-		).toBeOnTheScreen();
-		expect(screen.getByText("late.jpg")).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsRefused:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-	});
-
-	it("shows a prior batch rejection after a new batch starts", async () => {
-		const uploads: {
-			name: string;
-			resolve: (value: Attachment) => void;
-			onLateError: (reason: unknown) => void;
-		}[] = [];
-		(uploadAttachment as jest.Mock).mockImplementation(
-			(_home, _node, _uid, file, _progress, onLateError) =>
-				new Promise((resolve) =>
-					uploads.push({
-						name: file.name,
-						resolve,
-						onLateError,
-					}),
-				),
-		);
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles([pickedFile("batch-a.jpg")]);
-		});
-		await waitFor(() => expect(uploads).toHaveLength(1));
-		await act(async () => uploads[0]?.resolve(anAttachment()));
-		await waitFor(() =>
-			expect(
-				screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":1}'),
-			).toBeOnTheScreen(),
-		);
-
-		await act(async () => {
-			mockDroppedFiles([pickedFile("batch-b.jpg")]);
-		});
-		await waitFor(() => expect(uploads).toHaveLength(2));
-		await act(async () =>
-			uploads[0]?.onLateError({ code: "storage/unauthorized" }),
-		);
-
-		expect(screen.getByText("batch-a.jpg")).toBeOnTheScreen();
-		expect(screen.getByText("batch-b.jpg")).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsRefused:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-	});
-
-	it("retains a prior batch rejection arriving while the next pick copies", async () => {
-		let onError: ((reason: unknown) => void) | undefined;
-		jest
-			.mocked(uploadAttachment)
-			.mockImplementation(
-				async (_home, _node, _uid, _file, _progress, onLateError) => {
-					onError = onLateError;
-					return anAttachment();
-				},
-			);
-		let finishCopy!: (bytes: ArrayBuffer) => void;
-		const next = pickedFile("next.jpg", {
-			arrayBuffer: jest.fn(
-				() =>
-					new Promise((resolve) => {
-						finishCopy = resolve;
-					}),
-			),
-		});
-		await renderSection(aNode([]));
-		await act(async () => mockDroppedFiles([pickedFile("old.jpg")]));
-		expect(screen.queryByText("old.jpg")).toBeNull();
-		await act(async () => mockDroppedFiles([next]));
-		expect(uploadAttachment).toHaveBeenCalledTimes(1);
-		expect(onError).toBeDefined();
-		await act(async () => onError?.({ code: "storage/unauthorized" }));
-		expect(screen.getByText("old.jpg")).toBeOnTheScreen();
-		await act(async () => finishCopy(new ArrayBuffer(1)));
-		expect(uploadAttachment).toHaveBeenCalledTimes(2);
-		expect(screen.getByText("old.jpg")).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsRefused:{"limit":"20 megabytes"}'),
-		).toBeOnTheScreen();
-		expect(
-			screen.getByText('detail.attachmentsBatchCount:{"done":1,"total":2}'),
-		).toBeOnTheScreen();
-	});
-
-	it("skips previews for copies completing after unmount but still uploads", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const create = jest
-			.spyOn(URL, "createObjectURL")
-			.mockReturnValue("blob:unmounted-copy");
-		let finishCopy!: (bytes: ArrayBuffer) => void;
-		const file = pickedFile("background.jpg", {
-			arrayBuffer: jest.fn(
-				() =>
-					new Promise((resolve) => {
-						finishCopy = resolve;
-					}),
-			),
-		});
-		const view = await renderSection(aNode([]));
-		try {
-			await act(async () => mockDroppedFiles([file]));
-			expect(create).not.toHaveBeenCalled();
-			expect(uploadAttachment).not.toHaveBeenCalled();
-			await view.unmount();
-			await act(async () => finishCopy(new ArrayBuffer(1)));
-			expect(uploadAttachment).toHaveBeenCalledTimes(1);
-			expect(jest.mocked(uploadAttachment).mock.calls[0]?.[3].blob).not.toBe(
-				file,
-			);
-			expect(create).not.toHaveBeenCalled();
-		} finally {
-			await view.unmount();
-			Platform.OS = original;
-			create.mockRestore();
-		}
-	});
-
-	it("continues draining the picked node batch after the section unmounts", async () => {
-		const uploads: {
-			nodeId: string;
-			resolve: (value: Attachment) => void;
-		}[] = [];
-		(uploadAttachment as jest.Mock).mockImplementation(
-			(_home, nodeId, _uid, _file) =>
-				new Promise((resolve) => uploads.push({ nodeId, resolve })),
-		);
-		const view = await renderSection(aNode([], { id: "picked-node" }));
-		await act(async () => {
-			mockDroppedFiles(
-				["one.jpg", "two.jpg", "three.jpg", "four.jpg", "five.jpg"].map(
-					(name) => pickedFile(name),
-				),
-			);
-		});
-		await waitFor(() => expect(uploads).toHaveLength(3));
-		await view.unmount();
-
-		await act(async () => uploads[0]?.resolve(anAttachment()));
-		await waitFor(() => expect(uploads).toHaveLength(4));
-		await act(async () => uploads[1]?.resolve(anAttachment()));
-		await waitFor(() => expect(uploads).toHaveLength(5));
-		expect(uploads.map(({ nodeId }) => nodeId)).toEqual(
-			Array.from({ length: 5 }, () => "picked-node"),
-		);
-		await act(async () => {
-			for (const upload of uploads.slice(2)) upload.resolve(anAttachment());
-		});
-	});
-
-	it("revokes a photo preview when its row leaves", async () => {
-		const original = Platform.OS;
-		Platform.OS = "web";
-		const create = jest
-			.spyOn(URL, "createObjectURL")
-			.mockReturnValue("blob:upload-preview");
-		const revoke = jest
-			.spyOn(URL, "revokeObjectURL")
-			.mockImplementation(() => {});
-		jest.mocked(uploadAttachment).mockResolvedValue(anAttachment());
-		try {
-			await renderSection(aNode([]));
-			await act(async () => {
-				mockDroppedFiles([pickedFile("preview.jpg")]);
-			});
-			expect(create).toHaveBeenCalledTimes(1);
-			await waitFor(() =>
-				expect(revoke).toHaveBeenCalledWith("blob:upload-preview"),
-			);
-		} finally {
-			Platform.OS = original;
-			create.mockRestore();
-			revoke.mockRestore();
-		}
-	});
-
-	it("shows both refused files with the same name without a duplicate key warning", async () => {
-		const consoleError = jest
-			.spyOn(console, "error")
-			.mockImplementation(() => {});
-		(uploadAttachment as jest.Mock).mockRejectedValue({
-			code: "attachment-type",
-		});
-		await renderSection(aNode([]));
-		await act(async () => {
-			mockDroppedFiles(
-				["same.jpg", "same.jpg"].map((name) =>
-					pickedFile(name, { type: "application/zip" }),
-				),
-			);
-		});
-		expect(screen.getAllByText("same.jpg")).toHaveLength(2);
-		expect(
-			screen.getAllByText(
-				'detail.attachmentsWrongType:{"limit":"20 megabytes"}',
-			),
-		).toHaveLength(2);
-		expect(consoleError).not.toHaveBeenCalled();
-		consoleError.mockRestore();
-	});
-
-	it("carries the heading and the explanation in both locales", () => {
-		expect(enUS.detail.attachmentsUnreadable).toBe(
-			"Couldn't read this file. Add it again.",
-		);
-		expect(svSE.detail.attachmentsUnreadable).toBe(
-			"Kunde inte läsa filen. Lägg till den igen.",
-		);
-		expect(enUS.detail.attachments.length).toBeGreaterThan(0);
-		expect(svSE.detail.attachments.length).toBeGreaterThan(0);
-		expect(enUS.detail.attachmentsOffline.length).toBeGreaterThan(0);
-		expect(svSE.detail.attachmentsOffline.length).toBeGreaterThan(0);
-		for (const key of [
-			"attachmentsAddPhotos",
-			"attachmentsAddFiles",
-			"attachmentsDrag",
-			"attachmentsDropArmed",
-			"attachmentsDropOver",
-			"attachmentsLimits",
-			"attachmentsBatchCount",
-			"attachmentsBytesProgress",
-			"attachmentsPreparing",
-			"attachmentsWaiting",
-			"attachmentsChooseFiles",
-			"attachmentsUnreadable",
-		] as const) {
-			expect(enUS.detail[key]).toBeTruthy();
-			expect(svSE.detail[key]).toBeTruthy();
-		}
-	});
-
-	it("opens the viewer from a tap, with every action in its bar", async () => {
-		const images = [anAttachment({ id: "bild", name: "badrum.jpg" })];
-		await renderSection(aNode(images));
-
-		await waitFor(() => {
-			expect(screen.getByLabelText("badrum.jpg")).toBeOnTheScreen();
-		});
-		await fireEvent.press(screen.getByLabelText("badrum.jpg"));
-		await act(async () => {});
-
-		// The bar is where the actions live — the gesture menu is only the
-		// shortcut, so the tap route carries all of it, plus the way out.
+it("opens the viewer and confirms deletion of a landed image", async () => {
+	const entry = anAttachment();
+	await render(themed(section([entry])));
+	await waitFor(() =>
+		expect(screen.getByLabelText(entry.name)).toBeOnTheScreen(),
+	);
+	await fireEvent.press(screen.getByLabelText(entry.name));
+	await waitFor(() =>
 		expect(
 			screen.getByLabelText("detail.attachmentsDownload"),
-		).toBeOnTheScreen();
-		expect(screen.getByLabelText("detail.attachmentsHero")).toBeOnTheScreen();
-		expect(screen.getByLabelText("detail.attachmentsDelete")).toBeOnTheScreen();
-		expect(screen.getByLabelText("detail.attachmentsClose")).toBeOnTheScreen();
-
-		await fireEvent.press(screen.getByLabelText("detail.attachmentsClose"));
-		expect(screen.queryByLabelText("detail.attachmentsDelete")).toBeNull();
-	});
-
-	it("offers no hero action for the image that is already the hero", async () => {
-		const images = [anAttachment({ id: "bild", name: "badrum.jpg" })];
-		await renderSection(aNode(images, { heroAttachmentId: "bild" }));
-
-		await waitFor(() => {
-			expect(screen.getByLabelText("badrum.jpg")).toBeOnTheScreen();
-		});
-		await fireEvent.press(screen.getByLabelText("badrum.jpg"));
-		await act(async () => {});
-
-		expect(screen.queryByLabelText("detail.attachmentsHero")).toBeNull();
-		expect(
-			screen.getByLabelText("detail.attachmentsDownload"),
-		).toBeOnTheScreen();
-	});
-
-	it("asks before deleting, naming the file, then deletes", async () => {
-		const entry = anAttachment({ id: "bild", name: "badrum.jpg" });
-		await renderSection(aNode([entry]));
-
-		await waitFor(() => {
-			expect(screen.getByLabelText("badrum.jpg")).toBeOnTheScreen();
-		});
-		await fireEvent.press(screen.getByLabelText("badrum.jpg"));
-		await act(async () => {});
-		await fireEvent.press(screen.getByLabelText("detail.attachmentsDelete"));
-
-		expect(
-			screen.getByText('detail.attachmentsDeleteTitle:{"name":"badrum.jpg"}'),
-		).toBeOnTheScreen();
-
-		await fireEvent.press(screen.getByText("detail.attachmentsDelete"));
-		expect(deleteAttachment).toHaveBeenCalledWith("home", "card", entry);
-		await act(async () => {});
-	});
+		).toBeOnTheScreen(),
+	);
+	expect(screen.getByLabelText("detail.attachmentsHero")).toBeOnTheScreen();
+	expect(screen.getByLabelText("detail.attachmentsClose")).toBeOnTheScreen();
+	await fireEvent.press(screen.getByLabelText("detail.attachmentsDelete"));
+	expect(
+		screen.getByText('detail.attachmentsDeleteTitle:{"name":"badrum.jpg"}'),
+	).toBeOnTheScreen();
+	await fireEvent.press(screen.getByText("detail.attachmentsDelete"));
+	expect(deleteAttachment).toHaveBeenCalledWith("home", "card", entry);
 });

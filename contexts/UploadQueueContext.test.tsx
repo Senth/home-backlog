@@ -284,6 +284,28 @@ it("fills free slots without exceeding the upload limit and clears progress", as
 	expect(result.current.progress).toEqual({});
 });
 
+it("does not remove a waiting copy once its upload has started", async () => {
+	stored.set(queued.id, queued);
+	online = true;
+	let finish!: (value: Attachment) => void;
+	send.mockImplementationOnce(
+		() =>
+			new Promise<Attachment>((resolve) => {
+				finish = resolve;
+			}),
+	);
+	const { result } = await open();
+	await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		await expect(
+			result.current.remove(queued.id, { onlyPending: true }),
+		).rejects.toThrow("Upload already started");
+	});
+	expect(stored.get(queued.id)?.status).toBe("uploading");
+	await act(async () => finish(landed));
+	expect(stored.size).toBe(0);
+});
+
 it("does not recover another provider's active send or restore its removed row", async () => {
 	stored.set(queued.id, queued);
 	online = true;

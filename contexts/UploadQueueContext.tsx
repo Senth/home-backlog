@@ -3,6 +3,7 @@ import {
 	type ReactNode,
 	useContext,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -33,7 +34,7 @@ type QueueActions = {
 		files: readonly AttachmentFile[],
 	) => Promise<PromiseSettledResult<QueuedUpload>[]>;
 	retry: (id: string) => Promise<void>;
-	remove: (id: string) => Promise<void>;
+	remove: (id: string, options?: { onlyPending: boolean }) => Promise<void>;
 };
 type QueueSnapshot = {
 	items: QueuedUpload[];
@@ -293,9 +294,12 @@ export function UploadQueueProvider({
 				});
 				drain();
 			},
-			async remove(id) {
+			async remove(id, options) {
 				await changeQueue(async () => {
-					if ((await store.get(id))?.uid !== uid) return;
+					const item = await store.get(id);
+					if (item?.uid !== uid) return;
+					if (options?.onlyPending && item.status === "uploading")
+						throw new Error("Upload already started");
 					await store.delete(id);
 					retryAt.delete(id);
 				});
@@ -315,10 +319,17 @@ export function UploadQueueProvider({
 		};
 	}, [uid]);
 
-	const currentActions = () => {
-		if (!actions.current) throw new Error("Upload queue is not mounted");
-		return actions.current;
-	};
+	const queueActions = useMemo<QueueActions>(() => {
+		const currentActions = () => {
+			if (!actions.current) throw new Error("Upload queue is not mounted");
+			return actions.current;
+		};
+		return {
+			enqueue: async (...args) => currentActions().enqueue(...args),
+			retry: async (id) => currentActions().retry(id),
+			remove: async (...args) => currentActions().remove(...args),
+		};
+	}, []);
 
 	return (
 		<UploadQueueContext.Provider
@@ -328,9 +339,7 @@ export function UploadQueueProvider({
 				waitingFor: (nodeId) => waitingFor(nodeId, snapshot.items),
 				failedFor: (nodeId) => failedFor(nodeId, snapshot.items),
 				countForUser: (userId) => countForUser(userId, snapshot.items),
-				enqueue: async (...args) => currentActions().enqueue(...args),
-				retry: async (id) => currentActions().retry(id),
-				remove: async (id) => currentActions().remove(id),
+				...queueActions,
 			}}
 		>
 			{children}
