@@ -50,13 +50,19 @@ jest.mock("@/utils/downscale", () => ({
 
 import {
 	deleteAttachment,
+	prepareAttachment,
 	readHomeAttachmentBytes,
+	sendPreparedAttachment,
 	uploadAttachment,
 } from "@/data/attachments";
-import { homeAttachmentCeiling } from "@/models/attachment";
+import { attachmentErrorKey, homeAttachmentCeiling } from "@/models/attachment";
 
-const { arrayUnion, updateDoc } = jest.requireMock("firebase/firestore") as {
+const { arrayUnion, getDoc, onSnapshot, updateDoc } = jest.requireMock(
+	"firebase/firestore",
+) as {
 	arrayUnion: jest.Mock;
+	getDoc: jest.Mock;
+	onSnapshot: jest.Mock;
 	updateDoc: jest.Mock;
 };
 const { uploadBytesResumable, deleteObject } = jest.requireMock(
@@ -64,6 +70,9 @@ const { uploadBytesResumable, deleteObject } = jest.requireMock(
 ) as {
 	uploadBytesResumable: jest.Mock;
 	deleteObject: jest.Mock;
+};
+const { downscaleImage } = jest.requireMock("@/utils/downscale") as {
+	downscaleImage: jest.Mock;
 };
 
 const oneMb = 1024 * 1024;
@@ -94,11 +103,8 @@ function anAttachment(over: Partial<Attachment> = {}): Attachment {
 	};
 }
 
-describe("uploadAttachment refusals", () => {
+describe("attachment quota", () => {
 	it("reads the home quota once and reuses a supplied batch snapshot", async () => {
-		const { getDoc } = jest.requireMock("firebase/firestore") as {
-			getDoc: jest.Mock;
-		};
 		getDoc.mockResolvedValueOnce({ get: () => documentBytes });
 		await expect(readHomeAttachmentBytes("home")).resolves.toBe(documentBytes);
 		expect(getDoc).toHaveBeenCalledTimes(1);
@@ -116,58 +122,63 @@ describe("uploadAttachment refusals", () => {
 		expect(getDoc).not.toHaveBeenCalled();
 	});
 
-	it("refuses an unknown type before anything is sent", async () => {
-		await expect(
-			uploadAttachment(
-				"home",
-				"node",
-				"me",
-				aFile({ contentType: "application/zip" }),
-			),
-		).rejects.toMatchObject({ code: "attachment-type" });
-		expect(uploadBytesResumable).not.toHaveBeenCalled();
-		expect(updateDoc).not.toHaveBeenCalled();
-	});
-
-	it("refuses at the ceiling before anything is sent", async () => {
-		await expect(
-			uploadAttachment("home", "node", "me", aFile({ size: ceiling })),
-		).rejects.toMatchObject({ code: "attachment-too-large" });
-		expect(uploadBytesResumable).not.toHaveBeenCalled();
-		expect(updateDoc).not.toHaveBeenCalled();
-	});
-
 	it("refuses at the home's byte ceiling before anything is sent", async () => {
-		// The counter is the number the Storage triggers own; the client reads
-		// it only to refuse with a sentence instead of a bare `unauthorized`.
-		const { getDoc } = jest.requireMock("firebase/firestore") as {
-			getDoc: jest.Mock;
-		};
+		const prepared = await prepareAttachment(aFile());
 		getDoc.mockResolvedValueOnce({
 			get: (field: string) =>
 				field === "attachmentBytes" ? homeAttachmentCeiling : 0,
 		});
 
 		await expect(
-			uploadAttachment("home", "node", "me", aFile()),
+			sendPreparedAttachment("home", "node", "me", prepared),
 		).rejects.toMatchObject({ code: "attachment-quota" });
+		expect(getDoc).toHaveBeenCalledTimes(1);
 		expect(uploadBytesResumable).not.toHaveBeenCalled();
 		expect(updateDoc).not.toHaveBeenCalled();
 	});
 });
 
-describe("uploadAttachment, image", () => {
+describe("prepareAttachment refusals", () => {
+	it("refuses an unknown type before anything is sent", async () => {
+		await expect(
+			prepareAttachment(aFile({ contentType: "application/zip" })),
+		).rejects.toMatchObject({ code: "attachment-type" });
+		expect(downscaleImage).not.toHaveBeenCalled();
+	});
+
+	it("refuses at the ceiling before anything is sent", async () => {
+		await expect(
+			prepareAttachment(aFile({ size: ceiling })),
+		).rejects.toMatchObject({ code: "attachment-too-large" });
+		expect(downscaleImage).not.toHaveBeenCalled();
+	});
+});
+
+describe("preparing and sending an image", () => {
 	it("uploads the stored object, then its thumbnail, then the entry", async () => {
-		await uploadAttachment("home", "node", "me", aFile());
+		const file = aFile();
+		const prepared = await prepareAttachment(file);
+		expect(downscaleImage.mock.calls).toEqual([
+			[file.blob, 2048],
+			[file.blob, 512],
+		]);
+		expect(getDoc).not.toHaveBeenCalled();
+		expect(uploadBytesResumable).not.toHaveBeenCalled();
+		expect(updateDoc).not.toHaveBeenCalled();
+
+		await sendPreparedAttachment("home", "node", "me", prepared);
+		expect(downscaleImage).toHaveBeenCalledTimes(2);
 
 		// The stored object goes first: a failure halfway leaves a missing
 		// preview, never an orphaned thumbnail the counter has counted.
 		expect(uploadBytesResumable).toHaveBeenCalledTimes(2);
-		const [mainRef, , mainMeta] = uploadBytesResumable.mock.calls[0];
+		const [mainRef, mainBlob, mainMeta] = uploadBytesResumable.mock.calls[0];
 		const [thumbRef, thumbBlob, thumbMeta] = uploadBytesResumable.mock.calls[1];
 		const mainPath = (mainRef as { path: string }).path;
 		expect(mainPath).toMatch(/^homes\/home\/nodes\/node\/[0-9a-f-]{36}$/);
 		expect((thumbRef as { path: string }).path).toBe(`${mainPath}_thumb.jpg`);
+		expect(mainBlob).toBe(prepared.original);
+		expect(thumbBlob).toBe(prepared.thumb);
 		expect(mainMeta).toMatchObject({
 			contentType: "image/jpeg",
 			customMetadata: { uploadedBy: "me" },
@@ -187,18 +198,16 @@ describe("uploadAttachment, image", () => {
 	});
 });
 
-describe("uploadAttachment, not an image", () => {
+describe("preparing and sending a document", () => {
 	it("uploads the bytes as they are, once", async () => {
-		await uploadAttachment(
-			"home",
-			"node",
-			"me",
+		const prepared = await prepareAttachment(
 			aFile({
 				name: "pannor.txt",
 				contentType: "text/plain",
 				blob: { size: documentBytes } as unknown as Blob,
 			}),
 		);
+		await sendPreparedAttachment("home", "node", "me", prepared);
 
 		expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
 		const entry = arrayUnion.mock.calls[0][0] as Attachment;
@@ -209,13 +218,10 @@ describe("uploadAttachment, not an image", () => {
 
 const heicBytes = 2 * oneMb;
 
-describe("uploadAttachment, a browser that cannot decode the photo", () => {
+describe("prepareAttachment, a browser that cannot decode the photo", () => {
 	it.each(["image/heic", "image/jpeg"])(
 		"keeps undecodable %s bytes without claiming a thumbnail",
 		async (contentType) => {
-			const { downscaleImage } = jest.requireMock("@/utils/downscale") as {
-				downscaleImage: jest.Mock;
-			};
 			downscaleImage.mockRejectedValueOnce(
 				Object.assign(new Error("no such codec"), { code: "image-decode" }),
 			);
@@ -224,12 +230,10 @@ describe("uploadAttachment, a browser that cannot decode the photo", () => {
 				arrayBuffer: jest.fn(async () => new ArrayBuffer(1)),
 			}));
 			const original = { size: heicBytes, slice } as unknown as Blob;
-			await uploadAttachment(
-				"home",
-				"node",
-				"me",
+			const prepared = await prepareAttachment(
 				aFile({ contentType, blob: original }),
 			);
+			await sendPreparedAttachment("home", "node", "me", prepared);
 
 			expect(slice).toHaveBeenCalledWith(0, 1);
 			expect(uploadBytesResumable).toHaveBeenCalledTimes(1);
@@ -246,9 +250,6 @@ describe("uploadAttachment, a browser that cannot decode the photo", () => {
 	);
 
 	it("refuses an undecodable photo when its original bytes cannot be read", async () => {
-		const { downscaleImage } = jest.requireMock("@/utils/downscale") as {
-			downscaleImage: jest.Mock;
-		};
 		downscaleImage.mockRejectedValueOnce(
 			Object.assign(new Error("no such codec"), { code: "image-decode" }),
 		);
@@ -256,10 +257,7 @@ describe("uploadAttachment, a browser that cannot decode the photo", () => {
 		const slice = jest.fn(() => ({ arrayBuffer: read }));
 
 		await expect(
-			uploadAttachment(
-				"home",
-				"node",
-				"me",
+			prepareAttachment(
 				aFile({ blob: { size: heicBytes, slice } as unknown as Blob }),
 			),
 		).rejects.toMatchObject({ code: "attachment-unreadable" });
@@ -268,14 +266,42 @@ describe("uploadAttachment, a browser that cannot decode the photo", () => {
 		expect(read).toHaveBeenCalledTimes(1);
 		expect(uploadBytesResumable).not.toHaveBeenCalled();
 	});
+
+	it("sends no bytes when thumbnail preparation fails", async () => {
+		downscaleImage
+			.mockResolvedValueOnce(new Blob(["jpeg"]))
+			.mockRejectedValueOnce(new Error("thumbnail failed"));
+		await expect(prepareAttachment(aFile())).rejects.toThrow(
+			"thumbnail failed",
+		);
+		expect(uploadBytesResumable).not.toHaveBeenCalled();
+	});
 });
 
-describe("uploadAttachment, the entry write failing", () => {
+describe("sendPreparedAttachment failures", () => {
+	it("rolls back both objects and reports that the card is gone", async () => {
+		const prepared = await prepareAttachment(aFile());
+		updateDoc.mockRejectedValueOnce({ code: "not-found" });
+
+		await expect(
+			sendPreparedAttachment("home", "node", "me", prepared),
+		).rejects.toMatchObject({ code: "attachment-node-gone" });
+		expect(onSnapshot).not.toHaveBeenCalled();
+		expect(deleteObject).toHaveBeenCalledTimes(2);
+		expect(deleteObject.mock.calls).toEqual(
+			uploadBytesResumable.mock.calls.map(([reference]) => [reference]),
+		);
+		expect(attachmentErrorKey({ code: "attachment-node-gone" })).toBe(
+			"detail.attachmentsNodeGone",
+		);
+	});
+
 	it("rolls the bytes back off the counter, then rethrows", async () => {
+		const prepared = await prepareAttachment(aFile());
 		updateDoc.mockRejectedValueOnce({ code: "permission-denied" });
 
 		await expect(
-			uploadAttachment("home", "node", "me", aFile()),
+			sendPreparedAttachment("home", "node", "me", prepared),
 		).rejects.toMatchObject({ code: "permission-denied" });
 
 		const paths = deleteObject.mock.calls.map(
@@ -289,6 +315,7 @@ describe("uploadAttachment, the entry write failing", () => {
 	it.each(["original", "thumbnail"])(
 		"rolls back only completed objects when the %s upload fails",
 		async (step) => {
+			const prepared = await prepareAttachment(aFile());
 			if (step === "thumbnail")
 				uploadBytesResumable.mockReturnValueOnce(
 					Object.assign(Promise.resolve(), {
@@ -303,7 +330,7 @@ describe("uploadAttachment, the entry write failing", () => {
 				}),
 			);
 			await expect(
-				uploadAttachment("home", "node", "me", aFile()),
+				sendPreparedAttachment("home", "node", "me", prepared),
 			).rejects.toMatchObject({ code: "storage/unauthorized" });
 			expect(updateDoc).not.toHaveBeenCalled();
 			expect(deleteObject).toHaveBeenCalledTimes(step === "thumbnail" ? 1 : 0);
@@ -315,7 +342,7 @@ describe("uploadAttachment, the entry write failing", () => {
 	);
 });
 
-describe("uploadAttachment, stalled steps", () => {
+describe("attachment stalls", () => {
 	let log: jest.SpyInstance;
 	beforeEach(() => {
 		jest.useFakeTimers();
@@ -327,38 +354,41 @@ describe("uploadAttachment, stalled steps", () => {
 		log.mockRestore();
 	});
 
-	it.each(["quota", "original", "thumbnail"])(
-		"bounds a stalled %s step to 15 seconds",
+	it("bounds a stalled quota read to 15 seconds", async () => {
+		const prepared = await prepareAttachment(aFile());
+		getDoc.mockReturnValueOnce(new Promise(() => {}));
+		const result = expect(
+			sendPreparedAttachment("home", "node", "me", prepared),
+		).rejects.toMatchObject({ code: "attachment-stalled" });
+		await jest.advanceTimersByTimeAsync(15_000);
+		await result;
+		expect(log).toHaveBeenCalledWith("[upload] stalled at quota");
+		expect(uploadBytesResumable).not.toHaveBeenCalled();
+	});
+
+	it.each(["original", "thumbnail"])(
+		"bounds a stalled %s preparation step to 15 seconds",
 		async (step) => {
-			const never = new Promise(() => {});
-			if (step === "quota")
-				jest
-					.requireMock("firebase/firestore")
-					.getDoc.mockReturnValueOnce(never);
-			else {
-				const { downscaleImage } = jest.requireMock("@/utils/downscale");
-				if (step === "thumbnail")
-					downscaleImage.mockResolvedValueOnce(new Blob(["jpeg"]));
-				downscaleImage.mockReturnValueOnce(never);
-			}
-			const result = expect(
-				uploadAttachment("home", "node", "me", aFile()),
-			).rejects.toMatchObject({ code: "attachment-stalled" });
+			if (step === "thumbnail")
+				downscaleImage.mockResolvedValueOnce(new Blob(["jpeg"]));
+			downscaleImage.mockReturnValueOnce(new Promise(() => {}));
+			const result = expect(prepareAttachment(aFile())).rejects.toMatchObject({
+				code: "attachment-stalled",
+			});
 			await jest.advanceTimersByTimeAsync(15_000);
 			await result;
 			expect(log).toHaveBeenCalledWith(`[upload] stalled at ${step}`);
-			expect(updateDoc).not.toHaveBeenCalled();
-			expect(deleteObject).toHaveBeenCalledTimes(step === "thumbnail" ? 1 : 0);
+			expect(uploadBytesResumable).not.toHaveBeenCalled();
 		},
 	);
 
 	it.each(["original", "thumbnail"])(
 		"cancels %s upload after 30 seconds without bytes moving, even with duplicate snapshots",
 		async (step) => {
-			const { downscaleImage } = jest.requireMock("@/utils/downscale");
 			if (step === "thumbnail")
 				downscaleImage.mockResolvedValueOnce(new Blob(["jpeg"]));
 			downscaleImage.mockResolvedValueOnce(new Blob([new ArrayBuffer(oneMb)]));
+			const prepared = await prepareAttachment(aFile());
 			let next!: (snapshot: {
 				bytesTransferred: number;
 				totalBytes: number;
@@ -386,7 +416,7 @@ describe("uploadAttachment, stalled steps", () => {
 				}),
 			);
 			const result = expect(
-				uploadAttachment("home", "node", "me", aFile()),
+				sendPreparedAttachment("home", "node", "me", prepared),
 			).rejects.toMatchObject({ code: "attachment-stalled" });
 			await jest.advanceTimersByTimeAsync(29_000);
 			next({ bytesTransferred: 0, totalBytes: 400 });
@@ -404,7 +434,10 @@ describe("uploadAttachment, stalled steps", () => {
 		},
 	);
 
-	it("keeps uploading while bytes move and reports preparing then byte progress", async () => {
+	it("keeps uploading while bytes move and reports byte progress", async () => {
+		const prepared = await prepareAttachment(
+			aFile({ contentType: "text/plain" }),
+		);
 		let next!: (snapshot: {
 			bytesTransferred: number;
 			totalBytes: number;
@@ -424,11 +457,11 @@ describe("uploadAttachment, stalled steps", () => {
 			}),
 		);
 		const onProgress = jest.fn();
-		const upload = uploadAttachment(
+		const upload = sendPreparedAttachment(
 			"home",
 			"node",
 			"me",
-			aFile({ contentType: "text/plain" }),
+			prepared,
 			onProgress,
 		);
 		for (const bytesTransferred of [100, 200, 300, 400]) {
@@ -439,7 +472,6 @@ describe("uploadAttachment, stalled steps", () => {
 		await upload;
 		expect(cancel).not.toHaveBeenCalled();
 		expect(log).not.toHaveBeenCalled();
-		expect(onProgress.mock.calls[0]).toEqual([{ phase: "preparing" }]);
 		expect(onProgress).toHaveBeenCalledWith({
 			phase: "uploading",
 			bytesTransferred: 300,
@@ -448,6 +480,9 @@ describe("uploadAttachment, stalled steps", () => {
 	});
 
 	it("resets inactivity when retry bytes increase below the previous peak", async () => {
+		const prepared = await prepareAttachment(
+			aFile({ contentType: "text/plain" }),
+		);
 		let next!: (snapshot: {
 			bytesTransferred: number;
 			totalBytes: number;
@@ -468,12 +503,10 @@ describe("uploadAttachment, stalled steps", () => {
 		);
 		const landed = jest.fn();
 		const failed = jest.fn();
-		const upload = uploadAttachment(
-			"home",
-			"node",
-			"me",
-			aFile({ contentType: "text/plain" }),
-		).then(landed, failed);
+		const upload = sendPreparedAttachment("home", "node", "me", prepared).then(
+			landed,
+			failed,
+		);
 		await jest.advanceTimersByTimeAsync(10_000);
 		next({ bytesTransferred: 300, totalBytes: 400 });
 		await jest.advanceTimersByTimeAsync(10_000);
@@ -491,6 +524,7 @@ describe("uploadAttachment, stalled steps", () => {
 	it.each(["pending", "late rejection"])(
 		"refuses a stalled upload without waiting for rollback: %s",
 		async (cleanup) => {
+			const prepared = await prepareAttachment(aFile());
 			let rejectCleanup!: (reason: unknown) => void;
 			deleteObject.mockReturnValueOnce(
 				new Promise((_resolve, reject) => {
@@ -510,9 +544,12 @@ describe("uploadAttachment, stalled steps", () => {
 				}),
 			);
 			const failed = jest.fn();
-			const upload = uploadAttachment("home", "node", "me", aFile()).catch(
-				failed,
-			);
+			const upload = sendPreparedAttachment(
+				"home",
+				"node",
+				"me",
+				prepared,
+			).catch(failed);
 			await jest.advanceTimersByTimeAsync(30_000);
 			expect(failed).toHaveBeenCalledWith(
 				expect.objectContaining({ code: "attachment-stalled" }),
@@ -596,15 +633,18 @@ describe("uploadAttachment, stalled steps", () => {
 			const failed = jest.fn();
 			const landed = jest.fn();
 			const onProgress = jest.fn();
-			const upload = uploadAttachment(
-				"home",
-				"node",
-				"me",
+			const prepared = await prepareAttachment(
 				aFile({
 					contentType: "text/plain",
 					size: byteCount,
 					blob: { size: byteCount },
 				}),
+			);
+			const upload = sendPreparedAttachment(
+				"home",
+				"node",
+				"me",
+				prepared,
 				onProgress,
 			).then(landed, failed);
 			try {
@@ -672,41 +712,38 @@ describe("uploadAttachment, stalled steps", () => {
 });
 
 describe("uploadAttachment, local entry write", () => {
-	it("rolls back the original when thumbnail preparation fails", async () => {
-		const { downscaleImage } = jest.requireMock("@/utils/downscale");
-		downscaleImage
-			.mockResolvedValueOnce(new Blob(["jpeg"]))
-			.mockRejectedValueOnce(new Error("thumbnail failed"));
-		await expect(
-			uploadAttachment("home", "node", "me", aFile()),
-		).rejects.toThrow("thumbnail failed");
-		expect(deleteObject).toHaveBeenCalledTimes(1);
-	});
-
-	it("returns after the local entry applies, before server acknowledgement, then rolls back a late rejection", async () => {
-		let reject!: (reason: unknown) => void;
-		updateDoc.mockReturnValueOnce(
-			new Promise((_resolve, fail) => {
-				reject = fail;
-			}),
-		);
-		const onError = jest.fn();
-		const notified = new Promise((resolve) => {
-			onError.mockImplementation(resolve);
-		});
-		await expect(
-			uploadAttachment("home", "node", "me", aFile(), undefined, onError),
-		).resolves.toMatchObject({ name: "badrum.jpg" });
-		expect(deleteObject).not.toHaveBeenCalled();
-		const reason = { code: "permission-denied" };
-		reject(reason);
-		await notified;
-		expect(deleteObject).toHaveBeenCalledTimes(2);
-		expect(onError).toHaveBeenCalledWith(reason);
-	});
+	it.each([
+		["permission-denied", "permission-denied"],
+		["not-found", "attachment-node-gone"],
+	])(
+		"returns after the local entry applies, then rolls back a late %s rejection",
+		async (code, reportedCode) => {
+			let reject!: (reason: unknown) => void;
+			updateDoc.mockReturnValueOnce(
+				new Promise((_resolve, fail) => {
+					reject = fail;
+				}),
+			);
+			const onError = jest.fn();
+			const onProgress = jest.fn();
+			const notified = new Promise((resolve) => {
+				onError.mockImplementation(resolve);
+			});
+			await expect(
+				uploadAttachment("home", "node", "me", aFile(), onProgress, onError),
+			).resolves.toMatchObject({ name: "badrum.jpg" });
+			expect(onProgress).toHaveBeenNthCalledWith(1, { phase: "preparing" });
+			expect(deleteObject).not.toHaveBeenCalled();
+			reject({ code });
+			await notified;
+			expect(deleteObject).toHaveBeenCalledTimes(2);
+			expect(onError).toHaveBeenCalledWith(
+				expect.objectContaining({ code: reportedCode }),
+			);
+		},
+	);
 
 	it("waits until the entry appears locally and removes its listener", async () => {
-		const { onSnapshot } = jest.requireMock("firebase/firestore");
 		let next!: (snapshot: { get: () => unknown }) => void;
 		const unsubscribe = jest.fn();
 		let registered!: () => void;

@@ -608,6 +608,7 @@
 		"attachmentsFailed": "Could not upload the file. Try again.",
 		"attachmentsStalled": "The upload failed. Try again.",
 		"attachmentsUnreadable": "Couldn't read this file. Add it again.",
+		"attachmentsNodeGone": "This card is gone. Add the file to another card.",
 		"attachmentsRefused": "Uploads aren't working right now. That's on us, not your file.",
 		"attachmentsClose": "Close",
 		"attachmentsHero": "Set as hero",

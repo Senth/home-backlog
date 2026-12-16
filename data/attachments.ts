@@ -77,70 +77,100 @@ export async function readHomeAttachmentBytes(homeId: string): Promise<number> {
 	return typeof bytes === "number" ? bytes : 0;
 }
 
-/**
- * One file, in: refused on type and size before anything is sent, then on the
- * home's byte ceiling — read from the home document, the number only the
- * Storage counter writes, so a refusal is a sentence before the rules become
- * a bare `unauthorized`. Images are downscaled and re-encoded (which is what
- * makes an iPhone's HEIC viewable by everyone), the stored object uploaded
- * before its thumbnail — a failure halfway leaves at most a missing preview,
- * never an orphan the counter counts — under an id the client mints, and only
- * then the node entry written with the count bumped, so a card never shows a
- * picture whose bytes are not there yet.
- *
- * Returns the entry as written; the node's own listener delivers it to the
- * screen.
- */
-export async function uploadAttachment(
-	homeId: string,
-	nodeId: string,
-	uid: string,
-	file: { name: string; contentType: string; size: number; blob: Blob },
+type AttachmentFile = {
+	name: string;
+	contentType: string;
+	size: number;
+	blob: Blob;
+};
+
+export type PreparedAttachment = {
+	name: string;
+	contentType: string;
+	size: number;
+	original: Blob;
+	thumb: Blob | null;
+};
+
+export async function prepareAttachment(
+	file: AttachmentFile,
 	onProgress?: (progress: AttachmentUploadProgress) => void,
-	onError?: (reason: unknown) => void,
-	homeAttachmentBytes?: number,
-): Promise<Attachment> {
+): Promise<PreparedAttachment> {
 	const reason = attachmentRefusal(file.contentType, file.size);
 	if (reason !== null) throw refused(reason);
 
 	onProgress?.({ phase: "preparing" });
-	const bytes = homeAttachmentBytes ?? (await readHomeAttachmentBytes(homeId));
+	const unchanged = {
+		name: file.name,
+		contentType: file.contentType,
+		size: file.blob.size,
+		original: file.blob,
+		thumb: null,
+	};
+	if (!isImageType(file.contentType)) return unchanged;
+
+	let original: Blob;
+	try {
+		original = await preparing(
+			"original",
+			downscaleImage(file.blob, maxImageEdge),
+		);
+	} catch (reason) {
+		// A desktop browser handed an iPhone's HEIC cannot decode it to
+		// re-encode — refusing the upload would lose the photo outright,
+		// where keeping the original keeps it for every browser that can.
+		if ((reason as { code?: string } | null)?.code !== "image-decode") {
+			throw reason;
+		}
+		try {
+			await file.blob.slice(0, 1).arrayBuffer();
+		} catch {
+			throw refused("attachment-unreadable");
+		}
+		return unchanged;
+	}
+
+	const thumb = await preparing(
+		"thumbnail",
+		downscaleImage(file.blob, thumbnailEdge),
+	);
+	return {
+		name: file.name,
+		contentType: "image/jpeg",
+		size: original.size,
+		original,
+		thumb,
+	};
+}
+
+function entryWriteError(reason: unknown): unknown {
+	return (reason as { code?: string } | null)?.code === "not-found"
+		? refused("attachment-node-gone")
+		: reason;
+}
+
+export async function sendPreparedAttachment(
+	homeId: string,
+	nodeId: string,
+	uid: string,
+	prepared: PreparedAttachment,
+	onProgress?: (progress: AttachmentUploadProgress) => void,
+	optimisticWrite?: {
+		onError?: (reason: unknown) => void;
+		homeAttachmentBytes?: number;
+	},
+): Promise<Attachment> {
+	const bytes =
+		optimisticWrite?.homeAttachmentBytes ??
+		(await readHomeAttachmentBytes(homeId));
 	if (bytes >= homeAttachmentCeiling) {
 		throw refused("attachment-quota");
 	}
 
+	const { name, contentType, size, original, thumb } = prepared;
 	const id = crypto.randomUUID();
 	const path = attachmentPath(homeId, nodeId, id);
 	const metadata = { customMetadata: { uploadedBy: uid } };
-
-	let blob = file.blob;
-	let contentType = file.contentType;
-	const image = isImageType(contentType);
-	// Whether the canvas re-encoded it — a decode the browser cannot do leaves
-	// the original bytes on the card, and no thumbnail beside them.
-	let encoded = false;
-	if (image) {
-		try {
-			blob = await preparing(
-				"original",
-				downscaleImage(file.blob, maxImageEdge),
-			);
-			contentType = "image/jpeg";
-			encoded = true;
-		} catch (reason) {
-			// A desktop browser handed an iPhone's HEIC cannot decode it to
-			// re-encode — refusing the upload would lose the photo outright,
-			// where keeping the original keeps it for every browser that can.
-			if ((reason as { code?: string } | null)?.code !== "image-decode") {
-				throw reason;
-			}
-			try {
-				await file.blob.slice(0, 1).arrayBuffer();
-			} catch {
-				throw refused("attachment-unreadable");
-			}
-		}
-	}
 
 	const objects: string[] = [];
 	const rollback = () =>
@@ -192,23 +222,29 @@ export async function uploadAttachment(
 	const entry: Attachment = {
 		id,
 		path,
-		name: file.name,
+		name,
 		contentType,
-		hasThumbnail: encoded,
-		size: blob.size,
+		hasThumbnail: thumb !== null,
+		size,
 		uploadedAt: Timestamp.fromDate(new Date()),
 		uploadedBy: uid,
 	};
 	try {
-		await upload(path, blob, "original upload");
-		if (encoded) {
-			const thumbnail = await preparing(
-				"thumbnail",
-				downscaleImage(file.blob, thumbnailEdge),
-			);
-			await upload(thumbnailPathFor(path), thumbnail, "thumbnail upload");
+		await upload(path, original, "original upload");
+		if (thumb !== null) {
+			await upload(thumbnailPathFor(path), thumb, "thumbnail upload");
 		}
 		const reference = nodeRef(homeId, nodeId);
+		const changes = {
+			attachments: arrayUnion(entry),
+			attachmentCount: increment(1),
+			updatedAt: serverTimestamp(),
+		};
+		if (optimisticWrite === undefined) {
+			await updateDoc(reference, changes);
+			return entry;
+		}
+
 		let unsubscribe = () => {};
 		const local = new Promise<void>((resolve, reject) => {
 			unsubscribe = onSnapshot(
@@ -224,15 +260,11 @@ export async function uploadAttachment(
 			);
 		});
 		try {
-			const written = updateDoc(reference, {
-				attachments: arrayUnion(entry),
-				attachmentCount: increment(1),
-				updatedAt: serverTimestamp(),
-			});
+			const written = updateDoc(reference, changes);
 			await Promise.race([local, written]);
 			void written.catch(async (reason: unknown) => {
 				await rollback();
-				onError?.(reason);
+				optimisticWrite.onError?.(entryWriteError(reason));
 			});
 		} finally {
 			unsubscribe();
@@ -244,9 +276,25 @@ export async function uploadAttachment(
 		// the upload puts them back off the counter. Best effort: the original
 		// refusal is what the caller hears either way.
 		void rollback();
-		throw reason;
+		throw entryWriteError(reason);
 	}
 	return entry;
+}
+
+export async function uploadAttachment(
+	homeId: string,
+	nodeId: string,
+	uid: string,
+	file: AttachmentFile,
+	onProgress?: (progress: AttachmentUploadProgress) => void,
+	onError?: (reason: unknown) => void,
+	homeAttachmentBytes?: number,
+): Promise<Attachment> {
+	const prepared = await prepareAttachment(file, onProgress);
+	return sendPreparedAttachment(homeId, nodeId, uid, prepared, onProgress, {
+		onError,
+		homeAttachmentBytes,
+	});
 }
 
 /**

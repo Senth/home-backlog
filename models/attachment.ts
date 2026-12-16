@@ -71,6 +71,7 @@ export type AttachmentErrorKey =
 	| "detail.attachmentsRefused"
 	| "detail.attachmentsStalled"
 	| "detail.attachmentsUnreadable"
+	| "detail.attachmentsNodeGone"
 	| "detail.attachmentsFailed";
 
 export type AttachmentUploadProgress =
@@ -84,6 +85,7 @@ export function attachmentErrorKey(reason: unknown): AttachmentErrorKey {
 	if (code === "attachment-quota") return "detail.attachmentsQuota";
 	if (code === "attachment-stalled") return "detail.attachmentsStalled";
 	if (code === "attachment-unreadable") return "detail.attachmentsUnreadable";
+	if (code === "attachment-node-gone") return "detail.attachmentsNodeGone";
 	if (code === "storage/unauthorized" || code === "storage/unauthenticated")
 		return "detail.attachmentsRefused";
 	return "detail.attachmentsFailed";
