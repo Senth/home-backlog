@@ -70,6 +70,12 @@ jest.unstable_mockModule("./firestore.js", () => ({
 	},
 }));
 
+const deleteObject = jest.fn(async (_options: unknown) => {});
+const file = jest.fn((_name: string) => ({ delete: deleteObject }));
+jest.unstable_mockModule("firebase-admin/storage", () => ({
+	getStorage: () => ({ bucket: () => ({ file }) }),
+}));
+
 const { counterUpdate, homeIdOf, onObjectDeleted, onObjectFinalized } =
 	await import("./on-object-written.js");
 
@@ -142,7 +148,7 @@ describe("counterUpdate", () => {
 
 describe("the finalize handler", () => {
 	it("moves both counters by the size the platform reported", async () => {
-		documentHome({ name: "Home" });
+		documentHome({ name: "Home", members: { uidA: "member" } });
 
 		// Cloud Storage reports `size` as a decimal string in the real event —
 		// the shape that once fed FieldValue.increment a string and killed the
@@ -153,9 +159,22 @@ describe("the finalize handler", () => {
 
 		expect(store.get(`homes/${HOME}`)).toEqual({
 			name: "Home",
+			members: { uidA: "member" },
 			attachmentBytes: 1024,
 			attachmentBytesByUid: { uidA: 1024 },
 		});
+		expect(deleteObject).not.toHaveBeenCalled();
+	});
+
+	it("deletes an object that finalized after its uploader left", async () => {
+		documentHome({ name: "Home", members: { uidB: "owner" } });
+
+		await onObjectFinalized(
+			event({ name: PATH, size: 1024, metadata: { uploadedBy: "uidA" } }),
+		);
+
+		expect(file).toHaveBeenCalledWith(PATH);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
 	});
 
 	it("ignores a path outside the attachment shape without throwing", async () => {
@@ -169,12 +188,13 @@ describe("the finalize handler", () => {
 		expect(store.get(`homes/${HOME}`)).toEqual({ name: "Home" });
 	});
 
-	it("answers a home that is gone with a no-op", async () => {
+	it("deletes an object whose home is gone, without recreating the home", async () => {
 		await onObjectFinalized(
 			event({ name: PATH, size: 1024, metadata: { uploadedBy: "uidA" } }),
 		);
 
 		expect(store.has(`homes/${HOME}`)).toBe(false);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
 	});
 });
 

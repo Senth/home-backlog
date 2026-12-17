@@ -13,8 +13,9 @@ type CallableFailure = { code?: string; message?: string; details?: unknown };
 /**
  * A server action that is counted before it runs: a dry run on open, the count
  * passed back on confirm. The server refuses with `count-changed` and the new
- * count when it moved in between. `permission-denied` is done, not failed, only
- * when `finished` confirms on the server that an earlier attempt went through.
+ * count when it moved in between. `onDone(true)` follows a success response, or a
+ * `permission-denied` that `finished` proves on the server went through;
+ * `onDone(false)` follows one the caller can no longer read, which proves nothing.
  */
 export function useCountedAction<T>({
 	visible,
@@ -26,8 +27,8 @@ export function useCountedAction<T>({
 	visible: boolean;
 	count: () => Promise<T>;
 	run: (count: T) => Promise<void>;
-	finished: () => Promise<boolean>;
-	onDone: () => void;
+	finished: () => Promise<"left" | "member" | "unreadable">;
+	onDone: (confirmed: boolean) => void;
 }) {
 	const [state, setState] = useState<CountedAction<T>>({ status: "counting" });
 	const latest = useRef({ count, run, finished, onDone });
@@ -40,10 +41,10 @@ export function useCountedAction<T>({
 				if (generation.current === mine) setState(failure(reason, step));
 			};
 			if (reason?.code !== "functions/permission-denied") return fail();
-			latest.current.finished().then((done) => {
+			latest.current.finished().then((outcome) => {
 				if (generation.current !== mine) return;
-				if (done) latest.current.onDone();
-				else fail();
+				if (outcome === "member") fail();
+				else latest.current.onDone(outcome === "left");
 			}, fail);
 		},
 		[],
@@ -86,7 +87,7 @@ export function useCountedAction<T>({
 		setState({ status: "working", count: state.count });
 		latest.current
 			.run(state.count)
-			.then(() => latest.current.onDone())
+			.then(() => latest.current.onDone(true))
 			.catch((reason: CallableFailure) => {
 				if (
 					generation.current === mine &&

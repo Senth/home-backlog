@@ -84,7 +84,7 @@ export default function DeleteAccount() {
 	const view = accountDeletionView(plan, authTime, now);
 	const message = error ?? redirectError;
 	const remove = async () => {
-		if (busy.current || !user) return;
+		if (busy.current || !user || !plan) return;
 		if (!isOnline()) {
 			setError("error.offline");
 			setConfirm(false);
@@ -93,11 +93,18 @@ export default function DeleteAccount() {
 		busy.current = true;
 		setDeleting(true);
 		try {
-			await deleteAccount(false, user.uid);
+			await deleteAccount(false, user.uid, plan);
 		} catch (reason) {
-			const failure = reason as { code?: string; message?: string };
+			const failure = reason as {
+				code?: string;
+				message?: string;
+				details?: unknown;
+			};
 			if (failure.message === "recent-login") setAuthTime(null);
-			else setError(isOnline() ? "error.saveFailed" : "error.offline");
+			else if (failure.message === "count-changed" && failure.details) {
+				setPlan(failure.details as AccountDeletionPlan);
+				setError("members.countChanged");
+			} else setError(isOnline() ? "error.saveFailed" : "error.offline");
 			if (failure.message === "blocked") setAttempt((value) => value + 1);
 			setConfirm(false);
 			setDeleting(false);

@@ -160,3 +160,37 @@ it("failed deletion leaves the account signed in and offers the action again", a
 	expect(mockSignOut).not.toHaveBeenCalled();
 	expect(mockReplace).not.toHaveBeenCalled();
 });
+
+it("sends the plan it showed, and on a changed count shows the new one and says so", async () => {
+	await openPage();
+	const changed = {
+		...plan,
+		homes: [
+			...plan.homes,
+			{
+				homeId: "shared",
+				name: "Huset",
+				outcome: "leave" as const,
+				otherMembers: ["Anna"],
+				privateCardsDeleted: 2,
+			},
+		],
+	};
+	jest.mocked(deleteAccount).mockRejectedValueOnce(
+		Object.assign(new Error("count-changed"), {
+			code: "functions/failed-precondition",
+			details: changed,
+		}),
+	);
+	await confirmDeletion();
+
+	expect(deleteAccount).toHaveBeenLastCalledWith(false, mockUser.uid, plan);
+	expect(await screen.findByText("Huset")).toBeTruthy();
+	expect(screen.getByText("The number changed. Check it again.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Delete account" })).toBeEnabled();
+	expect(mockSignOut).not.toHaveBeenCalled();
+	expect(mockReplace).not.toHaveBeenCalled();
+
+	await confirmDeletion();
+	expect(deleteAccount).toHaveBeenLastCalledWith(false, mockUser.uid, changed);
+});

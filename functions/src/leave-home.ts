@@ -8,6 +8,7 @@ import {
 	nodesCollection,
 } from "./firestore.js";
 import {
+	attachmentIds,
 	withDeletionClaim,
 	writeBytes,
 	writeUnderClaim,
@@ -109,11 +110,7 @@ async function deleteStrandedUploads(home: DocumentReference, plan: LeavePlan) {
 	const kept = new Set(
 		plan.snapshots
 			.filter((node) => !deleted.has(node.id))
-			.flatMap((node) =>
-				((node.get("attachments") ?? []) as { id: string }[]).map(
-					({ id }) => id,
-				),
-			),
+			.flatMap((node) => attachmentIds(node.get("attachments"))),
 	);
 	const [files] = await getStorage()
 		.bucket(bucket)

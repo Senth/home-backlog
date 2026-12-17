@@ -189,7 +189,7 @@ it("deletes on a matching name typed with other capitals and spaces", async () =
 		places: 0,
 		files: 0,
 	});
-	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(onDone).toHaveBeenCalledWith(true);
 });
 
 it("keeps the dialog open when the delete fails, and tries again", async () => {
@@ -237,7 +237,7 @@ it("fails a refused delete while the home is still there for this admin", async 
 			code: "functions/permission-denied",
 		}),
 	);
-	left.mockResolvedValueOnce(false);
+	left.mockResolvedValueOnce("member");
 	const onDone = jest.fn();
 	count.mockResolvedValue({ cards: 1, places: 0, files: 0 });
 	await render(
@@ -265,10 +265,10 @@ it("fails a refused delete while the home is still there for this admin", async 
 			code: "functions/permission-denied",
 		}),
 	);
-	left.mockResolvedValueOnce(true);
+	left.mockResolvedValueOnce("unreadable");
 	await fireEvent.press(dialog.getByRole("button", { name: "common.retry" }));
 	await fireEvent.press(deleteButton(dialog));
-	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(onDone).toHaveBeenCalledWith(false));
 });
 
 it("says it needs a connection when offline", async () => {
@@ -316,4 +316,25 @@ it("clears this home's uploads and goes to the home list after deleting", async 
 	});
 	expect(mockRemoveHome).toHaveBeenCalledWith("home");
 	expect(mockReplace).toHaveBeenCalledWith("/homes");
+});
+
+it("goes to the home list but keeps this home's uploads when a refused delete leaves it unreadable", async () => {
+	count.mockResolvedValue({ cards: 0, places: 0, files: 0 });
+	remove.mockRejectedValueOnce(
+		Object.assign(new Error("Only an admin can delete a home."), {
+			code: "functions/permission-denied",
+		}),
+	);
+	left.mockResolvedValueOnce("unreadable");
+	await render(dangerZone(huset));
+
+	await fireEvent.press(
+		screen.getByRole("button", { name: "manageHome.delete" }),
+	);
+	const dialog = within(screen.getByTestId(testID));
+	await typeName(dialog, "Huset");
+	await fireEvent.press(deleteButton(dialog));
+
+	await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/homes"));
+	expect(mockRemoveHome).not.toHaveBeenCalled();
 });

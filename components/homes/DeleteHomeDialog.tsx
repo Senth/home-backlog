@@ -15,7 +15,7 @@ import { icon, space } from "@/theme/tokens";
 interface DeleteHomeDialogProps {
 	visible: boolean;
 	onDismiss: () => void;
-	onDone: () => void;
+	onDone: (confirmed: boolean) => void;
 	home: Home;
 	myUid: string;
 	returnFocusTo?: RefObject<ViewInstance | null>;

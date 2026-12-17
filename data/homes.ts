@@ -241,18 +241,18 @@ export async function countPrivateCards(
 	return (await removeMemberCall()({ homeId, uid, dryRun: true })).data;
 }
 
-/** For `self`, a denied read means the caller is out of the home too. */
+/** For `self`, a denied read cannot tell "left" from "locked out": `unreadable`. */
 export async function hasLeft(
 	homeId: string,
 	uid: string,
 	self: boolean,
-): Promise<boolean> {
+): Promise<"left" | "member" | "unreadable"> {
 	try {
 		const home = await getDocFromServer(homeRef(homeId));
-		return !Object.hasOwn(home.data()?.members ?? {}, uid);
+		return Object.hasOwn(home.data()?.members ?? {}, uid) ? "member" : "left";
 	} catch (reason) {
 		if (self && (reason as { code?: string }).code === "permission-denied")
-			return true;
+			return "unreadable";
 		throw reason;
 	}
 }

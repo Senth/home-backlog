@@ -82,8 +82,8 @@ it.each([
 			value: indexedDB,
 		});
 
-		await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
-		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid });
+		await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
+		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid, expected: [] });
 		expect(mockStorage.size).toBe(0);
 		await clearDeviceData("/login?deleted=1", uid);
 		expect(replace).toHaveBeenCalledWith("/login?deleted=1");
@@ -99,14 +99,17 @@ it("keeps a durable receipt across a lost response and sign-out when the queue m
 		expect([...mockStorage.values()]).toContain(deletionReceipt);
 		throw new Error("response lost");
 	});
-	await expect(deleteAccount(false, uid)).rejects.toThrow("response lost");
+	await expect(deleteAccount(false, uid, plan)).rejects.toThrow(
+		"response lost",
+	);
 	const { deletionReceipt } = mockCall.mock.calls[0][0];
 	expect(deletionReceipt).toEqual(expect.any(String));
 
-	await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
+	await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
 	expect(mockCall).toHaveBeenLastCalledWith({
 		dryRun: false,
 		uid,
+		expected: [],
 		deletionReceipt,
 	});
 	mockStorage.set("outbox", "some local state");
@@ -142,8 +145,8 @@ it.each(["full", "blocked"])(
 		}
 		jest.mocked(clearIndexedDbPersistence).mockRejectedValueOnce(blocked);
 
-		await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
-		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid });
+		await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
+		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid, expected: [] });
 		expect(mockStorage.has(deletionKey)).toBe(false);
 		await expect(
 			clearDeviceData("/login?deleted=1", uid),
@@ -166,7 +169,7 @@ it("preserves the server error when cancelling a receipt fails", async () => {
 	});
 	mockCall.mockRejectedValueOnce(failure);
 
-	await expect(deleteAccount(false, uid)).rejects.toBe(failure);
+	await expect(deleteAccount(false, uid, plan)).rejects.toBe(failure);
 	expect(mockStorage.has(deletionKey)).toBe(true);
 });
 

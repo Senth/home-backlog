@@ -11,7 +11,7 @@ import { space } from "@/theme/tokens";
 interface RemoveMemberDialogProps {
 	visible: boolean;
 	onDismiss: () => void;
-	onDone: () => void;
+	onDone: (confirmed: boolean) => void;
 	homeId: string;
 	uid: string;
 	leaving: boolean;

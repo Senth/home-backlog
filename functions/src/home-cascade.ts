@@ -7,6 +7,14 @@ import { db, homesCollection, maxBatchWrites } from "./firestore.js";
 const maxDeletionBytes = 2 * 1024 * 1024;
 const indexSizeMultiplier = 4;
 
+export function attachmentIds(attachments: unknown): string[] {
+	return Array.isArray(attachments)
+		? attachments.flatMap((entry) =>
+				typeof entry?.id === "string" ? [entry.id] : [],
+			)
+		: [];
+}
+
 export function deletionClaim() {
 	return {
 		id: randomUUID(),

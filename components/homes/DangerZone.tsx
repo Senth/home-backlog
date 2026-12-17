@@ -39,7 +39,8 @@ export function DangerZone({ home, myUid, onLeaving }: DangerZoneProps) {
 
 	const trapped = isLastOwner(home, myUid);
 
-	const leaveHome = () => {
+	const leaveHome = (confirmed: boolean) => {
+		if (!confirmed) return router.replace("/homes");
 		removeHome(home.id)
 			.catch((reason) => {
 				console.error("Could not clear this home's uploads:", reason);

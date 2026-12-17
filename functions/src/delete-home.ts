@@ -1,7 +1,4 @@
-import {
-	AggregateField,
-	type DocumentReference,
-} from "firebase-admin/firestore";
+import type { DocumentReference } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import {
 	db,
@@ -10,6 +7,7 @@ import {
 	nodesCollection,
 } from "./firestore.js";
 import {
+	attachmentIds,
 	claimActive,
 	deleteHomeTree,
 	deletionClaim,
@@ -23,16 +21,17 @@ function sameHomeName(typed: string, name: string): boolean {
 }
 
 async function countContents(home: DocumentReference) {
-	const nodes = home.collection(nodesCollection);
-	const [cards, places, files] = await Promise.all([
-		nodes.count().get(),
+	const [nodes, places] = await Promise.all([
+		home.collection(nodesCollection).select("attachments").get(),
 		home.collection(locationsCollection).count().get(),
-		nodes.aggregate({ sum: AggregateField.sum("attachmentCount") }).get(),
 	]);
 	return {
-		cards: cards.data().count,
+		cards: nodes.size,
 		places: places.data().count,
-		files: files.data().sum,
+		files: nodes.docs.reduce(
+			(sum, node) => sum + attachmentIds(node.get("attachments")).length,
+			0,
+		),
 	};
 }
 

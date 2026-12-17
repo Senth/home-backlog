@@ -280,4 +280,25 @@ describe("leaveHome", () => {
 		expect(removedFiles).toEqual([under("stray"), under("stray_thumb.jpg")]);
 		expect(transactions.at(-1)).toEqual(["update homes/home-1"]);
 	});
+
+	it("reads past null and malformed attachment entries", async () => {
+		storedNodes.shared = node("shared", {
+			participantIds: [uid, "other"],
+			attachments: [null, { id: "kept" }, { name: "no id" }],
+		});
+		storedNodes.loose = node("loose", {
+			participantIds: [uid, "other"],
+			attachments: "junk",
+		});
+		const under = (name: string) => `homes/home-1/nodes/shared/${name}`;
+		files = [
+			{ name: under("kept"), uploadedBy: uid },
+			{ name: under("stray"), uploadedBy: uid },
+		];
+
+		await leave();
+
+		expect(removedFiles).toEqual([under("stray")]);
+		expect(transactions.at(-1)).toEqual(["update homes/home-1"]);
+	});
 });

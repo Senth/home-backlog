@@ -177,12 +177,12 @@ it("keeps the dialog open with the new number when the count changed", async () 
 it("treats a refused run as done once the server shows they are gone", async () => {
 	count.mockResolvedValue({ privateCards: 1 });
 	remove.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
-	left.mockResolvedValueOnce(true);
+	left.mockResolvedValueOnce("left");
 	const dialog = await openDialog();
 
 	await fireEvent.press(confirmButton(dialog, "members.remove"));
 
-	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(onDone).toHaveBeenCalledWith(true));
 	expect(left).toHaveBeenCalledWith("home", "nadia", false);
 });
 
@@ -191,7 +191,7 @@ it("fails a refused run while they are still a member, as for a demoted admin", 
 	remove.mockRejectedValueOnce(
 		failure("permission-denied", "Only an admin can remove someone else."),
 	);
-	left.mockResolvedValueOnce(false);
+	left.mockResolvedValueOnce("member");
 	const dialog = await openDialog();
 
 	await fireEvent.press(confirmButton(dialog, "members.remove"));
@@ -208,7 +208,7 @@ it("finishes when the retry's count is refused because the lost run went through
 	expect(await dialog.findByText("error.saveFailed")).toBeOnTheScreen();
 
 	count.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
-	left.mockResolvedValueOnce(true);
+	left.mockResolvedValueOnce("left");
 	await fireEvent.press(confirmButton(dialog, "common.retry"));
 
 	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -319,7 +319,7 @@ it("keeps that home's uploads when leaving is refused and they are still in it",
 	mockHomes = [huset];
 	count.mockResolvedValue({ privateCards: 0 });
 	remove.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
-	left.mockResolvedValueOnce(false);
+	left.mockResolvedValueOnce("member");
 	await render(manageHome());
 
 	await fireEvent.press(
@@ -334,4 +334,23 @@ it("keeps that home's uploads when leaving is refused and they are still in it",
 	expect(left).toHaveBeenCalledWith("home", "me", true);
 	expect(mockRemoveHome).not.toHaveBeenCalled();
 	expect(mockReplace).not.toHaveBeenCalled();
+});
+
+it("goes to the home list but keeps that home's uploads when leaving is refused and the home is unreadable", async () => {
+	mockHomes = [huset];
+	count.mockResolvedValue({ privateCards: 0 });
+	remove.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
+	left.mockResolvedValueOnce("unreadable");
+	await render(manageHome());
+
+	await fireEvent.press(
+		screen.getByRole("button", { name: "manageHome.leave" }),
+	);
+	const dialog = within(screen.getByTestId("leave-home-dialog"));
+	await fireEvent.press(
+		dialog.getByRole("button", { name: "manageHome.leave" }),
+	);
+
+	await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/homes"));
+	expect(mockRemoveHome).not.toHaveBeenCalled();
 });

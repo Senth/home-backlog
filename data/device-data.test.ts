@@ -137,9 +137,9 @@ it("keeps local photos after a lost response until the server confirms the exact
 		receipt = deletionReceipt;
 		throw new Error("response lost");
 	});
-	await expect(deleteAccount(false, upload.uid)).rejects.toThrow(
-		"response lost",
-	);
+	await expect(
+		deleteAccount(false, upload.uid, { homes: [], apiKeys: [] }),
+	).rejects.toThrow("response lost");
 	mockCall.mockResolvedValueOnce({ data: false });
 	await resumeAccountDeletion();
 	expect(mockCall).toHaveBeenLastCalledWith({

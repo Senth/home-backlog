@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
-import { FieldPath } from "firebase-admin/firestore";
+import { type DocumentReference, FieldPath } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { planAccountDeletion } from "./account-plan.js";
 import {
@@ -16,7 +16,7 @@ import {
 	deletionClaim,
 	releaseDeletionClaim,
 } from "./home-cascade.js";
-import { leaveHome, readLeavePlan } from "./leave-home.js";
+import { type LeavePlan, leaveHome, readLeavePlan } from "./leave-home.js";
 import { region } from "./options.js";
 
 function receiptRef(uid: string, receipt: unknown) {
@@ -39,6 +39,7 @@ export const deleteAccount = onCall(
 			uid?: unknown;
 			deletionReceipt?: unknown;
 			checkDeletionReceipt?: unknown;
+			expected?: unknown;
 		} | null;
 		if (input?.checkDeletionReceipt !== undefined) {
 			if (typeof input.uid !== "string" || !input.uid || input.uid.length > 128)
@@ -68,6 +69,21 @@ export const deleteAccount = onCall(
 		if (typeof dryRun !== "boolean") {
 			throw new HttpsError("invalid-argument", "dryRun must be a boolean.");
 		}
+		const expected = input?.expected;
+		if (
+			!dryRun &&
+			!(
+				Array.isArray(expected) &&
+				expected.every(
+					(home) =>
+						typeof home?.homeId === "string" &&
+						["delete", "leave"].includes(home.outcome) &&
+						Number.isSafeInteger(home.privateCardsDeleted) &&
+						home.privateCardsDeleted >= 0,
+				)
+			)
+		)
+			throw new HttpsError("invalid-argument", "Invalid deletion plan.");
 		if (input?.uid !== undefined && input.uid !== uid)
 			throw new HttpsError(
 				"permission-denied",
@@ -151,15 +167,32 @@ export const deleteAccount = onCall(
 		});
 		plan = claimed.plan;
 		try {
+			const leaves: [DocumentReference, LeavePlan][] = [];
 			for (const entry of plan.homes) {
 				const home = claimed.homes.find(
 					({ homeId }) => homeId === entry.homeId,
 				);
 				if (entry.outcome !== "leave" || !home) continue;
 				const leave = await readLeavePlan(home.ref, uid, home.members);
-				await leaveHome(home.ref, claim.id, leave);
+				leaves.push([home.ref, leave]);
 				entry.privateCardsDeleted = leave.deleted.length;
 			}
+			const shown = new Map(
+				(expected as typeof plan.homes).map((home) => [home.homeId, home]),
+			);
+			if (
+				shown.size !== plan.homes.length ||
+				plan.homes.some((home) => {
+					const seen = shown.get(home.homeId);
+					return (
+						seen?.outcome !== home.outcome ||
+						(home.outcome === "leave" &&
+							seen.privateCardsDeleted !== home.privateCardsDeleted)
+					);
+				})
+			)
+				throw new HttpsError("failed-precondition", "count-changed", plan);
+			for (const [ref, leave] of leaves) await leaveHome(ref, claim.id, leave);
 			for (const home of plan.homes.filter(
 				(home) => home.outcome === "delete",
 			)) {

@@ -2,6 +2,15 @@ import { jest } from "@jest/globals";
 import { Timestamp } from "firebase-admin/firestore";
 
 let members: Record<string, string> | undefined;
+const nodeAttachments: unknown[] = [
+	[{ id: "a" }, { id: "b" }],
+	[null, { id: "c" }, { name: "no id" }],
+	"junk",
+	undefined,
+	null,
+	[],
+	[7],
+];
 let claim: unknown;
 const remove = jest.fn();
 const homeRef = {
@@ -16,12 +25,15 @@ const homeRef = {
 			)[field],
 	}),
 	listCollections: async () => [childCollection],
-	collection: (name: string) => ({
-		count: () => ({
-			get: async () => ({ data: () => ({ count: name === "nodes" ? 7 : 4 }) }),
-		}),
-		aggregate: () => ({
-			get: async () => ({ data: () => ({ sum: name === "nodes" ? 3 : 0 }) }),
+	collection: () => ({
+		count: () => ({ get: async () => ({ data: () => ({ count: 4 }) }) }),
+		select: () => ({
+			get: async () => ({
+				size: nodeAttachments.length,
+				docs: nodeAttachments.map((attachments) => ({
+					get: () => attachments,
+				})),
+			}),
 		}),
 	}),
 };
@@ -350,7 +362,7 @@ describe("deleteHome callable", () => {
 		expect(remove).not.toHaveBeenCalled();
 	});
 
-	it("counts every card, place and file for an admin", async () => {
+	it("counts every card, place and listed file for an admin, skipping null and malformed entries", async () => {
 		members = { owner: "owner", member: "member" };
 
 		await expect(call({ homeId: "home-1", dryRun: true })).resolves.toEqual({

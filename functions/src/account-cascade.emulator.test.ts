@@ -63,11 +63,15 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			});
 			return { paused, resume };
 		}
-		const call = (caller = uid) =>
-			deleteAccount.run({
-				data: { dryRun: false },
-				auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
-			} as Parameters<typeof deleteAccount.run>[0]);
+		const call = async (caller = uid) => {
+			const run = (data: Record<string, unknown>) =>
+				deleteAccount.run({
+					data,
+					auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
+				} as Parameters<typeof deleteAccount.run>[0]);
+			const shown = (await run({ dryRun: true })) as { homes: unknown[] };
+			return run({ dryRun: false, expected: shown.homes });
+		};
 		const deleteHomeAs = (data: Record<string, unknown>) =>
 			deleteHome.run({
 				data: { homeId: home.id, ...data },
@@ -600,9 +604,41 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			expect(response.status).toBe(200);
 		});
 
+		it("refuses an account deletion whose claimed plan moved, writing nothing and releasing the claim", async () => {
+			const run = (data: Record<string, unknown>) =>
+				deleteAccount.run({
+					data,
+					auth: { uid, token: { auth_time: Date.now() / 1000 } },
+				} as Parameters<typeof deleteAccount.run>[0]);
+			const shown = (await run({ dryRun: true })) as {
+				homes: { privateCardsDeleted: number }[];
+			};
+			await nodes.doc("mine").set(node({ visibility: "private" }));
+
+			await expect(
+				run({ dryRun: false, expected: shown.homes }),
+			).rejects.toMatchObject({
+				message: "count-changed",
+				details: {
+					homes: [
+						expect.objectContaining({
+							outcome: "leave",
+							privateCardsDeleted: shown.homes[0].privateCardsDeleted + 1,
+						}),
+					],
+				},
+			});
+			expect((await nodes.doc("mine").get()).exists).toBe(true);
+			const after = await home.get();
+			expect(after.get(`members.${uid}`)).toBe("owner");
+			expect(after.get("deletionClaim.expiresAt").toMillis()).toBe(0);
+		});
+
 		it("lets an admin delete a home shared by three members", async () => {
 			await seedThird();
-			await nodes.doc("attached").set(node({ attachmentCount: 2 }));
+			await nodes
+				.doc("attached")
+				.set(node({ attachments: [{ id: "one" }, null, { id: "two" }] }));
 			await home.collection("locations").doc("place").set({ title: "Hall" });
 			await expect(removeHome({ dryRun: true })).resolves.toEqual({
 				cards: 5,
