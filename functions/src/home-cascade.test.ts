@@ -287,7 +287,12 @@ describe("deleteHomeTree", () => {
 		});
 		await expect(
 			deleteHome.run({
-				data: { homeId: "home-1", dryRun: false, name: "Sjöstugan" },
+				data: {
+					homeId: "home-1",
+					dryRun: false,
+					name: "Sjöstugan",
+					expected: { cards: 7, places: 4, files: 3 },
+				},
 				auth: { uid: "owner", token: {} },
 			} as Parameters<typeof deleteHome.run>[0]),
 		).rejects.toThrow("descendant failed");
@@ -307,10 +312,12 @@ describe("deleteHome callable", () => {
 			auth: uid ? { uid, token: {} } : undefined,
 		} as Parameters<typeof deleteHome.run>[0]);
 	}
-	const real = (name = "Sjöstugan") => ({
+	const contents = { cards: 7, places: 4, files: 3 };
+	const real = (name = "Sjöstugan", expected: unknown = contents) => ({
 		homeId: "home-1",
 		dryRun: false,
 		name,
+		expected,
 	});
 
 	it("requires authentication before reading or deleting anything", async () => {
@@ -331,6 +338,10 @@ describe("deleteHome callable", () => {
 		{ homeId: "home-1", dryRun: "false", name: "Sjöstugan" },
 		{ homeId: "home-1", dryRun: false },
 		{ homeId: "home-1", dryRun: false, name: 1 },
+		{ homeId: "home-1", dryRun: false, name: "Sjöstugan" },
+		{ ...real(), expected: { cards: 7, places: 4 } },
+		{ ...real(), expected: { cards: 7, places: -1, files: 3 } },
+		{ ...real(), expected: { cards: "7", places: 4, files: 3 } },
 	])("rejects invalid input %j without accessing Firestore", async (data) => {
 		await expect(call(data)).rejects.toMatchObject({
 			code: "invalid-argument",
@@ -426,6 +437,20 @@ describe("deleteHome callable", () => {
 			message: "blocked",
 		});
 		expect(claim).toBe(active);
+		expect(remove).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ cards: 6, places: 4, files: 3 },
+		{ cards: 7, places: 5, files: 3 },
+		{ cards: 7, places: 4, files: 2 },
+	])("deletes nothing when the counts moved since %j", async (expected) => {
+		await expect(call(real("Sjöstugan", expected))).rejects.toMatchObject({
+			code: "failed-precondition",
+			message: "count-changed",
+			details: contents,
+		});
+		expect(claim).toMatchObject({ id: expect.any(String) });
 		expect(remove).not.toHaveBeenCalled();
 	});
 });

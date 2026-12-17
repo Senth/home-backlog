@@ -15,14 +15,18 @@
  * the house board. Returning null sends her one level up to a screen that names
  * both, which is a question rather than a guess.
  *
- * Being removed from the active home lands in the first case with a persisted id
- * that no longer matches, and drops back to /homes the same way.
+ * Losing the active home while the app runs — removed, or the home deleted —
+ * drops back to /homes even with one home left, so nobody lands on a board they
+ * did not choose without seeing why. `seenIds` is every home this session has
+ * shown; a persisted id among them that is gone now is that loss.
  */
 export function resolveActiveHomeId(
 	homeIds: readonly string[],
 	persistedId: string | null,
+	seenIds: ReadonlySet<string>,
 ): string | null {
 	if (persistedId !== null && homeIds.includes(persistedId)) return persistedId;
+	if (persistedId !== null && seenIds.has(persistedId)) return null;
 	if (homeIds.length === 1) return homeIds[0];
 	return null;
 }

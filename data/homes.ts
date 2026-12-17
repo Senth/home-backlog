@@ -8,6 +8,7 @@ import {
 	deleteField,
 	doc,
 	FieldPath,
+	getDocFromServer,
 	getDocs,
 	type Query,
 	type QueryDocumentSnapshot,
@@ -240,6 +241,22 @@ export async function countPrivateCards(
 	return (await removeMemberCall()({ homeId, uid, dryRun: true })).data;
 }
 
+/** For `self`, a denied read means the caller is out of the home too. */
+export async function hasLeft(
+	homeId: string,
+	uid: string,
+	self: boolean,
+): Promise<boolean> {
+	try {
+		const home = await getDocFromServer(homeRef(homeId));
+		return !Object.hasOwn(home.data()?.members ?? {}, uid);
+	} catch (reason) {
+		if (self && (reason as { code?: string }).code === "permission-denied")
+			return true;
+		throw reason;
+	}
+}
+
 export async function removeMember(
 	homeId: string,
 	uid: string,
@@ -328,7 +345,12 @@ export interface HomeContents {
 
 function deleteHomeCall() {
 	return httpsCallable<
-		{ homeId: string; dryRun: boolean; name?: string },
+		{
+			homeId: string;
+			dryRun: boolean;
+			name?: string;
+			expected?: HomeContents;
+		},
 		HomeContents
 	>(functions, "deleteHome", { timeout: 540_000 });
 }
@@ -337,8 +359,12 @@ export async function countHomeContents(homeId: string): Promise<HomeContents> {
 	return (await deleteHomeCall()({ homeId, dryRun: true })).data;
 }
 
-export async function deleteHome(homeId: string, name: string): Promise<void> {
-	await deleteHomeCall()({ homeId, dryRun: false, name });
+export async function deleteHome(
+	homeId: string,
+	name: string,
+	expected: HomeContents,
+): Promise<void> {
+	await deleteHomeCall()({ homeId, dryRun: false, name, expected });
 }
 
 export function sendInvite(

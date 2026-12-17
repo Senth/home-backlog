@@ -1,15 +1,86 @@
 import { jest } from "@jest/globals";
+import { Timestamp } from "firebase-admin/firestore";
+
+const claim = {
+	id: "claim",
+	expiresAt: Timestamp.fromMillis(Date.now() + 600_000),
+};
+let transactions: string[][];
+let storedNodes: Record<string, Record<string, unknown>>;
+let clients: string[];
+let files: { name: string; uploadedBy: string }[];
+let removedFiles: string[];
+
+function snapshot(path: string, data: Record<string, unknown> | undefined) {
+	return {
+		id: path.split("/").at(-1),
+		ref: { path, id: path.split("/").at(-1) },
+		data: () => data,
+		get: (field: string) => data?.[field],
+	};
+}
+const home = {
+	path: "homes/home-1",
+	collection: (name: string) => ({
+		doc: (id: string) => ({
+			path: `homes/home-1/${name}/${id}`,
+			id,
+			get: async () => snapshot(`homes/home-1/${name}/${id}`, undefined),
+		}),
+		get: async () => ({
+			docs: Object.entries(storedNodes).map(([id, data]) =>
+				snapshot(`homes/home-1/nodes/${id}`, data),
+			),
+		}),
+		where: () => ({
+			get: async () => ({
+				docs: clients.map((id) =>
+					snapshot(`homes/home-1/apiClients/${id}`, { ownerUid: "leaving" }),
+				),
+			}),
+		}),
+	}),
+};
 
 jest.unstable_mockModule("./firestore.js", () => ({
-	db: {},
+	db: {
+		runTransaction: async (run: (transaction: unknown) => Promise<unknown>) => {
+			const writes: string[] = [];
+			await run({
+				get: async () => ({ get: () => claim }),
+				update: (ref: { path: string }) => writes.push(`update ${ref.path}`),
+				delete: (ref: { path: string }) => writes.push(`delete ${ref.path}`),
+			});
+			transactions.push(writes);
+		},
+	},
 	homesCollection: "homes",
 	nodesCollection: "nodes",
 	apiClientsCollection: "apiClients",
 	dashboardsCollection: "dashboards",
 	maxBatchWrites: 500,
 }));
+jest.unstable_mockModule("firebase-admin/storage", () => ({
+	getStorage: () => ({
+		bucket: () => ({
+			getFiles: async ({ prefix }: { prefix: string }) => [
+				files
+					.filter(({ name }) => name.startsWith(prefix))
+					.map(({ name, uploadedBy }) => ({
+						name,
+						metadata: { metadata: { uploadedBy } },
+						delete: async () => {
+							removedFiles.push(name);
+						},
+					})),
+			],
+		}),
+	}),
+}));
 
-const { planLeaveHome } = await import("./leave-home.js");
+const { leaveHome, planLeaveHome, readLeavePlan } = await import(
+	"./leave-home.js"
+);
 
 const uid = "leaving";
 const departing = new Set([uid]);
@@ -145,5 +216,68 @@ describe("planLeaveHome", () => {
 				}),
 			]),
 		).toEqual({ deleted: [], updates: [] });
+	});
+});
+
+describe("leaveHome", () => {
+	beforeEach(() => {
+		transactions = [];
+		storedNodes = {};
+		clients = [];
+		files = [];
+		removedFiles = [];
+	});
+
+	async function leave() {
+		await leaveHome(
+			home as never,
+			"claim",
+			await readLeavePlan(home as never, uid, members),
+		);
+	}
+
+	it("splits automation deletions by maxBatchWrites and removes the member last", async () => {
+		clients = Array.from({ length: 600 }, (_, i) => `client-${i}`);
+
+		await leave();
+
+		expect(transactions.map((writes) => writes.length)).toEqual([500, 101, 1]);
+		expect(transactions.at(-1)).toEqual(["update homes/home-1"]);
+	});
+
+	it("splits node writes by size, not only by count", async () => {
+		for (const id of ["a", "b", "c"])
+			storedNodes[id] = {
+				...node(id, { visibility: "private", participantIds: [uid] }),
+				notes: "x".repeat(300_000),
+			};
+
+		await leave();
+
+		expect(transactions.slice(0, 3)).toEqual([
+			["delete homes/home-1/nodes/a"],
+			["delete homes/home-1/nodes/b"],
+			["delete homes/home-1/nodes/c", "delete homes/home-1/dashboards/leaving"],
+		]);
+	});
+
+	it("deletes the leaving member's uploads that no surviving card lists", async () => {
+		storedNodes.shared = node("shared", {
+			participantIds: [uid, "other"],
+			attachments: [{ id: "kept" }],
+		});
+		const under = (name: string) => `homes/home-1/nodes/shared/${name}`;
+		files = [
+			{ name: under("kept"), uploadedBy: uid },
+			{ name: under("kept_thumb.jpg"), uploadedBy: uid },
+			{ name: under("stray"), uploadedBy: uid },
+			{ name: under("stray_thumb.jpg"), uploadedBy: uid },
+			{ name: under("pending"), uploadedBy: "other" },
+		];
+
+		await leave();
+
+		expect(removedFiles).toEqual([under("stray"), under("stray_thumb.jpg")]);
+		expect(transactions.at(-1)).toEqual(["update homes/home-1"]);
 	});
 });

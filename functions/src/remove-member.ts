@@ -7,7 +7,7 @@ import {
 	deletionClaim,
 	releaseDeletionClaim,
 } from "./home-cascade.js";
-import { leaveHome } from "./leave-home.js";
+import { leaveHome, readLeavePlan } from "./leave-home.js";
 import { region } from "./options.js";
 
 function authorize(
@@ -102,12 +102,13 @@ export const removeMember = onCall(
 			return current;
 		});
 		try {
-			const privateCards = await countPrivateCards(ref, uid, members);
+			const plan = await readLeavePlan(ref, uid, members);
+			const privateCards = plan.deleted.length;
 			if (privateCards !== expected)
 				throw new HttpsError("failed-precondition", "count-changed", {
 					privateCards,
 				});
-			await leaveHome(ref, claim.id, uid, members);
+			await leaveHome(ref, claim.id, plan);
 			return { privateCards };
 		} finally {
 			await releaseDeletionClaim(ref, claim.id);

@@ -3,12 +3,18 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react-native";
 import { Provider } from "react-native-paper";
 import { DangerZone } from "@/components/homes/DangerZone";
 import { DeleteHomeDialog } from "@/components/homes/DeleteHomeDialog";
-import { countHomeContents, deleteHome, type HomeContents } from "@/data/homes";
+import {
+	countHomeContents,
+	deleteHome,
+	type HomeContents,
+	hasLeft,
+} from "@/data/homes";
 import type { Home } from "@/models/home";
 import { lightTheme } from "@/theme";
 
@@ -27,6 +33,7 @@ jest.mock("expo-router", () => ({
 jest.mock("@/data/homes", () => ({
 	countHomeContents: jest.fn(),
 	deleteHome: jest.fn(),
+	hasLeft: jest.fn(),
 	countPrivateCards: jest.fn(),
 	removeMember: jest.fn(),
 }));
@@ -41,6 +48,7 @@ jest.mock("@/contexts/UploadQueueContext", () => ({
 
 const count = jest.mocked(countHomeContents);
 const remove = jest.mocked(deleteHome);
+const left = jest.mocked(hasLeft);
 const testID = "delete-home-dialog";
 
 const huset: Home = {
@@ -176,7 +184,11 @@ it("deletes on a matching name typed with other capitals and spaces", async () =
 	await typeName(dialog, " hUSET ");
 	await fireEvent.press(deleteButton(dialog));
 
-	expect(remove).toHaveBeenCalledWith("home", " hUSET ");
+	expect(remove).toHaveBeenCalledWith("home", " hUSET ", {
+		cards: 1,
+		places: 0,
+		files: 0,
+	});
 	expect(onDone).toHaveBeenCalledTimes(1);
 });
 
@@ -193,6 +205,70 @@ it("keeps the dialog open when the delete fails, and tries again", async () => {
 	await fireEvent.press(dialog.getByRole("button", { name: "common.retry" }));
 	expect(count).toHaveBeenCalledTimes(2);
 	expect(deleteButton(dialog)).toBeEnabled();
+});
+
+it("keeps the dialog open with the new numbers when they changed, and deletes on confirming those", async () => {
+	remove.mockRejectedValueOnce(
+		Object.assign(new Error("count-changed"), {
+			code: "functions/failed-precondition",
+			details: { cards: 2, places: 1, files: 0 },
+		}),
+	);
+	const dialog = await openDialog(alone, { cards: 1, places: 0, files: 0 });
+
+	await typeName(dialog, "Huset");
+	await fireEvent.press(deleteButton(dialog));
+
+	expect(dialog.getByText("members.countChanged")).toBeOnTheScreen();
+	expect(dialog.getByText("manageHome.deleteCards:2")).toBeOnTheScreen();
+	expect(dialog.getByText("manageHome.deletePlaces:1")).toBeOnTheScreen();
+	remove.mockResolvedValueOnce();
+	await fireEvent.press(deleteButton(dialog));
+	expect(remove).toHaveBeenLastCalledWith("home", "Huset", {
+		cards: 2,
+		places: 1,
+		files: 0,
+	});
+});
+
+it("fails a refused delete while the home is still there for this admin", async () => {
+	remove.mockRejectedValueOnce(
+		Object.assign(new Error("Only an admin can delete a home."), {
+			code: "functions/permission-denied",
+		}),
+	);
+	left.mockResolvedValueOnce(false);
+	const onDone = jest.fn();
+	count.mockResolvedValue({ cards: 1, places: 0, files: 0 });
+	await render(
+		<Provider theme={lightTheme}>
+			<DeleteHomeDialog
+				visible
+				onDismiss={jest.fn()}
+				onDone={onDone}
+				home={huset}
+				myUid="me"
+			/>
+		</Provider>,
+	);
+	const dialog = within(screen.getByTestId(testID));
+
+	await typeName(dialog, "Huset");
+	await fireEvent.press(deleteButton(dialog));
+
+	expect(await dialog.findByText("error.saveFailed")).toBeOnTheScreen();
+	expect(left).toHaveBeenCalledWith("home", "me", true);
+	expect(onDone).not.toHaveBeenCalled();
+
+	remove.mockRejectedValueOnce(
+		Object.assign(new Error("Only an admin can delete a home."), {
+			code: "functions/permission-denied",
+		}),
+	);
+	left.mockResolvedValueOnce(true);
+	await fireEvent.press(dialog.getByRole("button", { name: "common.retry" }));
+	await fireEvent.press(deleteButton(dialog));
+	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 });
 
 it("says it needs a connection when offline", async () => {
@@ -233,7 +309,11 @@ it("clears this home's uploads and goes to the home list after deleting", async 
 	await typeName(dialog, "Huset");
 	await act(async () => fireEvent.press(deleteButton(dialog)));
 
-	expect(remove).toHaveBeenCalledWith("home", "Huset");
+	expect(remove).toHaveBeenCalledWith("home", "Huset", {
+		cards: 0,
+		places: 0,
+		files: 0,
+	});
 	expect(mockRemoveHome).toHaveBeenCalledWith("home");
 	expect(mockReplace).toHaveBeenCalledWith("/homes");
 });

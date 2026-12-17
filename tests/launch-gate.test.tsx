@@ -243,3 +243,14 @@ it("replaces the provider immediately when the signed-in uid changes", async () 
 	expect(screen.getByText("Anna's home")).toBeTruthy();
 	expect(subscribeWithRetry).toHaveBeenCalledTimes(2);
 });
+
+it("asks which home once the open one is lost, even with only one left", async () => {
+	jest.mocked(isLoaded).mockReturnValue(true);
+	await render(<RootLayout />);
+	await act(() => answer());
+	expect(screen.getByText("Stugan")).toBeTruthy();
+
+	await act(() => answer(["Huset"]));
+
+	expect(screen.getByText("Choose home")).toBeTruthy();
+});

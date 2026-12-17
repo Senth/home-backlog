@@ -45,19 +45,32 @@ export async function releaseDeletionClaim(
 	});
 }
 
-export async function deleteHomeTree(
-	homeId: string,
+export function writeBytes(path: string, data: unknown): number {
+	return (
+		Buffer.byteLength(JSON.stringify(data ?? {})) * indexSizeMultiplier +
+		Buffer.byteLength(path) +
+		1024
+	);
+}
+
+export interface ClaimedWrite {
+	bytes: number;
+	write: (transaction: Transaction) => void;
+}
+
+export async function writeUnderClaim(
+	home: DocumentReference,
 	claimId: string,
+	writes: readonly ClaimedWrite[],
 ): Promise<void> {
-	const home = db.collection(homesCollection).doc(homeId);
-	async function deleteChunk(documents: DocumentReference[]): Promise<void> {
+	async function commit(chunk: readonly ClaimedWrite[]): Promise<void> {
 		try {
 			await withDeletionClaim(home, claimId, (transaction) => {
-				for (const document of documents) transaction.delete(document);
+				for (const { write } of chunk) write(transaction);
 			});
 		} catch (error) {
 			if (
-				documents.length === 1 ||
+				chunk.length === 1 ||
 				!(error instanceof Error) ||
 				!("code" in error) ||
 				error.code !== 3 ||
@@ -66,11 +79,29 @@ export async function deleteHomeTree(
 				)
 			)
 				throw error;
-			const middle = Math.floor(documents.length / 2);
-			await deleteChunk(documents.slice(0, middle));
-			await deleteChunk(documents.slice(middle));
+			const middle = Math.floor(chunk.length / 2);
+			await commit(chunk.slice(0, middle));
+			await commit(chunk.slice(middle));
 		}
 	}
+	for (let first = 0; first < writes.length; ) {
+		let end = first;
+		let bytes = 0;
+		while (end < writes.length && end - first < maxBatchWrites) {
+			if (end > first && bytes + writes[end].bytes > maxDeletionBytes) break;
+			bytes += writes[end].bytes;
+			end++;
+		}
+		await commit(writes.slice(first, end));
+		first = end;
+	}
+}
+
+export async function deleteHomeTree(
+	homeId: string,
+	claimId: string,
+): Promise<void> {
+	const home = db.collection(homesCollection).doc(homeId);
 	async function drain(parent: DocumentReference): Promise<void> {
 		for (const collection of await parent.listCollections()) {
 			const documents = await collection.listDocuments();
@@ -79,25 +110,14 @@ export async function deleteHomeTree(
 				const snapshots = await db.getAll(
 					...documents.slice(start, start + maxBatchWrites),
 				);
-				for (let first = 0; first < snapshots.length; ) {
-					let end = first;
-					let bytes = 0;
-					while (end < snapshots.length) {
-						const snapshot = snapshots[end];
-						const estimatedBytes =
-							Buffer.byteLength(JSON.stringify(snapshot.data() ?? {})) *
-								indexSizeMultiplier +
-							Buffer.byteLength(snapshot.ref.path) +
-							1024;
-						if (end > first && bytes + estimatedBytes > maxDeletionBytes) break;
-						bytes += estimatedBytes;
-						end++;
-					}
-					await deleteChunk(
-						snapshots.slice(first, end).map((snapshot) => snapshot.ref),
-					);
-					first = end;
-				}
+				await writeUnderClaim(
+					home,
+					claimId,
+					snapshots.map((snapshot) => ({
+						bytes: writeBytes(snapshot.ref.path, snapshot.data()),
+						write: (transaction) => transaction.delete(snapshot.ref),
+					})),
+				);
 			}
 		}
 	}

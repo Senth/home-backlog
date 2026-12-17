@@ -11,8 +11,16 @@ const readReceipt = jest.fn<() => Promise<{ exists: boolean }>>();
 const write = jest.fn<() => Promise<void>>();
 const homeRef = {
 	collection: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }),
+	get: async () => ({ get: () => undefined }),
 	update: write,
 };
+const leaveHome = jest.fn<() => Promise<void>>();
+const readLeavePlan = jest.fn(async () => ({
+	uid,
+	snapshots: [],
+	deleted: ["a", "b", "c"],
+	updates: [],
+}));
 const userRef = {
 	collection: () => ({
 		get: async () => ({
@@ -68,6 +76,10 @@ jest.unstable_mockModule("./firestore.js", () => ({
 	apiClientsCollection: "apiClients",
 	dashboardsCollection: "dashboards",
 	maxBatchWrites: 500,
+}));
+jest.unstable_mockModule("./leave-home.js", () => ({
+	leaveHome,
+	readLeavePlan,
 }));
 jest.unstable_mockModule("firebase-admin/auth", () => ({
 	getAuth: () => ({ deleteUser, getUser }),
@@ -198,4 +210,19 @@ it("treats an already missing Auth user as success but propagates other Auth fai
 	await expect(call({ dryRun: false })).resolves.toBeDefined();
 	deleteUser.mockRejectedValueOnce(new Error("Auth unavailable"));
 	await expect(call({ dryRun: false })).rejects.toThrow("Auth unavailable");
+});
+
+it("reports the private cards the claimed leave deleted, not an earlier scan", async () => {
+	members = { [uid]: "member", other: "owner" };
+	const result = await call({ dryRun: false });
+
+	expect(readLeavePlan).toHaveBeenCalledWith(homeRef, uid, members);
+	expect(leaveHome).toHaveBeenCalledWith(
+		homeRef,
+		expect.any(String),
+		await readLeavePlan.mock.results[0].value,
+	);
+	expect(result).toMatchObject({
+		homes: [{ homeId: "home-1", outcome: "leave", privateCardsDeleted: 3 }],
+	});
 });

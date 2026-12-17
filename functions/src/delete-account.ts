@@ -16,7 +16,7 @@ import {
 	deletionClaim,
 	releaseDeletionClaim,
 } from "./home-cascade.js";
-import { leaveHome } from "./leave-home.js";
+import { leaveHome, readLeavePlan } from "./leave-home.js";
 import { region } from "./options.js";
 
 function receiptRef(uid: string, receipt: unknown) {
@@ -151,14 +151,15 @@ export const deleteAccount = onCall(
 		});
 		plan = claimed.plan;
 		try {
-			for (const home of claimed.homes)
-				if (
-					plan.homes.some(
-						(entry) =>
-							entry.homeId === home.homeId && entry.outcome === "leave",
-					)
-				)
-					await leaveHome(home.ref, claim.id, uid, home.members);
+			for (const entry of plan.homes) {
+				const home = claimed.homes.find(
+					({ homeId }) => homeId === entry.homeId,
+				);
+				if (entry.outcome !== "leave" || !home) continue;
+				const leave = await readLeavePlan(home.ref, uid, home.members);
+				await leaveHome(home.ref, claim.id, leave);
+				entry.privateCardsDeleted = leave.deleted.length;
+			}
 			for (const home of plan.homes.filter(
 				(home) => home.outcome === "delete",
 			)) {

@@ -3,12 +3,13 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react-native";
 import { Provider } from "react-native-paper";
 import ManageHome from "@/app/(app)/homes/[homeId]";
 import { RemoveMemberDialog } from "@/components/homes/RemoveMemberDialog";
-import { countPrivateCards, removeMember } from "@/data/homes";
+import { countPrivateCards, hasLeft, removeMember } from "@/data/homes";
 import type { Home } from "@/models/home";
 import { lightTheme } from "@/theme";
 
@@ -28,6 +29,7 @@ jest.mock("expo-router", () => ({
 jest.mock("@/data/homes", () => ({
 	countPrivateCards: jest.fn(),
 	removeMember: jest.fn(),
+	hasLeft: jest.fn(),
 	deleteHome: jest.fn(),
 	renameHome: jest.fn(),
 }));
@@ -58,6 +60,7 @@ jest.mock("@/components/homes/MembersList", () => ({
 
 const count = jest.mocked(countPrivateCards);
 const remove = jest.mocked(removeMember);
+const left = jest.mocked(hasLeft);
 const onDone = jest.fn();
 const testID = "remove-member-dialog";
 
@@ -171,14 +174,44 @@ it("keeps the dialog open with the new number when the count changed", async () 
 	expect(onDone).toHaveBeenCalledTimes(1);
 });
 
-it("treats a run that already finished as done", async () => {
+it("treats a refused run as done once the server shows they are gone", async () => {
 	count.mockResolvedValue({ privateCards: 1 });
 	remove.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
+	left.mockResolvedValueOnce(true);
 	const dialog = await openDialog();
 
 	await fireEvent.press(confirmButton(dialog, "members.remove"));
 
-	expect(onDone).toHaveBeenCalledTimes(1);
+	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+	expect(left).toHaveBeenCalledWith("home", "nadia", false);
+});
+
+it("fails a refused run while they are still a member, as for a demoted admin", async () => {
+	count.mockResolvedValue({ privateCards: 1 });
+	remove.mockRejectedValueOnce(
+		failure("permission-denied", "Only an admin can remove someone else."),
+	);
+	left.mockResolvedValueOnce(false);
+	const dialog = await openDialog();
+
+	await fireEvent.press(confirmButton(dialog, "members.remove"));
+
+	expect(await dialog.findByText("error.saveFailed")).toBeOnTheScreen();
+	expect(onDone).not.toHaveBeenCalled();
+});
+
+it("finishes when the retry's count is refused because the lost run went through", async () => {
+	count.mockResolvedValueOnce({ privateCards: 1 });
+	remove.mockRejectedValueOnce(failure("unavailable", "lost"));
+	const dialog = await openDialog();
+	await fireEvent.press(confirmButton(dialog, "members.remove"));
+	expect(await dialog.findByText("error.saveFailed")).toBeOnTheScreen();
+
+	count.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
+	left.mockResolvedValueOnce(true);
+	await fireEvent.press(confirmButton(dialog, "common.retry"));
+
+	await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 });
 
 it("offers to try again offline, without calling the server", async () => {
@@ -280,4 +313,25 @@ it("leaves for the home list without a flash of no home, clearing that home's up
 	expect(mockRemoveHome).toHaveBeenCalledTimes(1);
 	expect(mockRemoveHome).toHaveBeenCalledWith("home");
 	expect(mockReplace).toHaveBeenCalledWith("/homes");
+});
+
+it("keeps that home's uploads when leaving is refused and they are still in it", async () => {
+	mockHomes = [huset];
+	count.mockResolvedValue({ privateCards: 0 });
+	remove.mockRejectedValueOnce(failure("permission-denied", "Not a member"));
+	left.mockResolvedValueOnce(false);
+	await render(manageHome());
+
+	await fireEvent.press(
+		screen.getByRole("button", { name: "manageHome.leave" }),
+	);
+	const dialog = within(screen.getByTestId("leave-home-dialog"));
+	await fireEvent.press(
+		dialog.getByRole("button", { name: "manageHome.leave" }),
+	);
+
+	expect(await dialog.findByText("error.saveFailed")).toBeOnTheScreen();
+	expect(left).toHaveBeenCalledWith("home", "me", true);
+	expect(mockRemoveHome).not.toHaveBeenCalled();
+	expect(mockReplace).not.toHaveBeenCalled();
 });

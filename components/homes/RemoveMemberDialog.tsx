@@ -4,7 +4,7 @@ import { View, type ViewInstance } from "react-native";
 import { Text } from "react-native-paper";
 import { CountingLine } from "@/components/homes/CountingLine";
 import { ConfirmDialog } from "@/components/ui/AppDialog";
-import { countPrivateCards, removeMember } from "@/data/homes";
+import { countPrivateCards, hasLeft, removeMember } from "@/data/homes";
 import { useCountedAction } from "@/hooks/use-counted-action";
 import { space } from "@/theme/tokens";
 
@@ -36,6 +36,7 @@ export function RemoveMemberDialog({
 		visible,
 		count: () => countPrivateCards(homeId, uid),
 		run: (count) => removeMember(homeId, uid, count),
+		finished: () => hasLeft(homeId, uid, leaving),
 		onDone,
 	});
 

@@ -18,6 +18,17 @@ const update = jest.fn(
 	},
 );
 const leaveHome = jest.fn<() => Promise<void>>();
+const { deletedOnLeave } = await import("./account-plan.js");
+const readLeavePlan = jest.fn(
+	async (_home: unknown, uid: string, current: Record<string, string>) => ({
+		uid,
+		snapshots: [],
+		deleted: nodes
+			.filter((node) => deletedOnLeave(node, new Set([uid]), current))
+			.map((_node, index) => String(index)),
+		updates: [],
+	}),
+);
 const snapshot = () => ({
 	get: (field: string) =>
 		field === "members"
@@ -51,7 +62,10 @@ jest.unstable_mockModule("./firestore.js", () => ({
 	nodesCollection: "nodes",
 	maxBatchWrites: 500,
 }));
-jest.unstable_mockModule("./leave-home.js", () => ({ leaveHome }));
+jest.unstable_mockModule("./leave-home.js", () => ({
+	leaveHome,
+	readLeavePlan,
+}));
 
 const { removeMember } = await import("./remove-member.js");
 
@@ -126,11 +140,11 @@ it.each([
 
 it("lets an admin remove a member, then releases the claim", async () => {
 	await expect(call(real("anna", 2))).resolves.toEqual({ privateCards: 2 });
+	expect(readLeavePlan).toHaveBeenCalledWith(homeRef, "anna", members);
 	expect(leaveHome).toHaveBeenCalledWith(
 		homeRef,
 		expect.any(String),
-		"anna",
-		members,
+		await readLeavePlan.mock.results[0].value,
 	);
 	expect(claim?.expiresAt.toMillis()).toBe(0);
 });
@@ -149,8 +163,7 @@ it("lets a member leave on their own", async () => {
 	expect(leaveHome).toHaveBeenCalledWith(
 		homeRef,
 		expect.any(String),
-		"bo",
-		members,
+		expect.objectContaining({ uid: "bo", deleted: [] }),
 	);
 });
 

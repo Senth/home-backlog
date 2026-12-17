@@ -68,11 +68,18 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				data: { dryRun: false },
 				auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
 			} as Parameters<typeof deleteAccount.run>[0]);
-		const removeHome = (data: Record<string, unknown> = {}) =>
+		const deleteHomeAs = (data: Record<string, unknown>) =>
 			deleteHome.run({
-				data: { homeId: home.id, dryRun: false, name: "Cascade test", ...data },
+				data: { homeId: home.id, ...data },
 				auth: { uid, token: {} },
 			} as Parameters<typeof deleteHome.run>[0]);
+		const removeHome = async (data: Record<string, unknown> = {}) =>
+			deleteHomeAs({
+				dryRun: false,
+				name: "Cascade test",
+				expected: await deleteHomeAs({ dryRun: true }),
+				...data,
+			});
 
 		const third = `${uid}-third`;
 		const remove = (data: Record<string, unknown>) =>
@@ -558,12 +565,12 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				async (transaction) =>
 					Object.getPrototypeOf(transaction) as typeof transaction,
 			);
-			const original = prototype.delete;
-			jest.spyOn(prototype, "delete").mockImplementation(function (
+			const original = prototype.update;
+			jest.spyOn(prototype, "update").mockImplementation(function (
 				this: typeof prototype,
-				...args: Parameters<typeof prototype.delete>
+				...args: Parameters<typeof prototype.update>
 			) {
-				if (args[0].path === home.collection("dashboards").doc(third).path)
+				if (args[0].path === home.path && args.length > 2)
 					throw new Error("member cleanup interrupted");
 				return original.apply(this, args);
 			});

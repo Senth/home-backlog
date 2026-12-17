@@ -527,6 +527,19 @@ describe("homes/{homeId}", () => {
 			);
 		});
 
+		it.each([null, "admin", ""])(
+			"does not let an owner set somebody's role to %j",
+			async (role) => {
+				await seedHome();
+
+				await assertFails(
+					updateDoc(doc(dbAs(env, OWNER), homePath), {
+						[`members.${MEMBER.uid}`]: role,
+					}),
+				);
+			},
+		);
+
 		it("still lets an owner change somebody's role", async () => {
 			await seedHome();
 

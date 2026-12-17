@@ -1,13 +1,18 @@
 import type { DocumentReference, Transaction } from "firebase-admin/firestore";
 import { FieldPath, FieldValue } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { deletedOnLeave } from "./account-plan.js";
 import {
 	apiClientsCollection,
 	dashboardsCollection,
-	maxBatchWrites,
 	nodesCollection,
 } from "./firestore.js";
-import { withDeletionClaim } from "./home-cascade.js";
+import {
+	withDeletionClaim,
+	writeBytes,
+	writeUnderClaim,
+} from "./home-cascade.js";
+import { bucket } from "./options.js";
 
 export interface LeaveNode {
 	id: string;
@@ -70,59 +75,102 @@ export function planLeaveHome(
 	return { deleted: [...deleted], updates };
 }
 
+export async function readLeavePlan(
+	home: DocumentReference,
+	uid: string,
+	members: Readonly<Record<string, unknown>>,
+) {
+	const snapshots = (await home.collection(nodesCollection).get()).docs;
+	return {
+		uid,
+		snapshots,
+		...planLeaveHome(
+			new Set([uid]),
+			members,
+			snapshots.map((node) => ({
+				id: node.id,
+				visibility: node.get("visibility"),
+				status: node.get("status"),
+				parentId: node.get("parentId") ?? null,
+				ancestorIds: node.get("ancestorIds") ?? [],
+				participantIds: node.get("participantIds") ?? [],
+				assigneeIds: node.get("assigneeIds") ?? [],
+				childCount: node.get("childCount") ?? 0,
+				doneCount: node.get("doneCount") ?? 0,
+			})),
+		),
+	};
+}
+
+export type LeavePlan = Awaited<ReturnType<typeof readLeavePlan>>;
+
+async function deleteStrandedUploads(home: DocumentReference, plan: LeavePlan) {
+	const deleted = new Set(plan.deleted);
+	const kept = new Set(
+		plan.snapshots
+			.filter((node) => !deleted.has(node.id))
+			.flatMap((node) =>
+				((node.get("attachments") ?? []) as { id: string }[]).map(
+					({ id }) => id,
+				),
+			),
+	);
+	const [files] = await getStorage()
+		.bucket(bucket)
+		.getFiles({ prefix: `${home.path}/${nodesCollection}/` });
+	await Promise.all(
+		files
+			.filter(
+				(file) =>
+					file.metadata.metadata?.uploadedBy === plan.uid &&
+					!kept.has(
+						(file.name.split("/")[4] ?? "").replace(/_thumb\.jpg$/, ""),
+					),
+			)
+			.map((file) => file.delete({ ignoreNotFound: true })),
+	);
+}
+
 export async function leaveHome(
 	home: DocumentReference,
 	claimId: string,
-	uid: string,
-	members: Readonly<Record<string, unknown>>,
+	plan: LeavePlan,
 ): Promise<void> {
 	const nodes = home.collection(nodesCollection);
-	const plan = planLeaveHome(
-		new Set([uid]),
-		members,
-		(await nodes.get()).docs.map((node) => ({
-			id: node.id,
-			visibility: node.get("visibility"),
-			status: node.get("status"),
-			parentId: node.get("parentId") ?? null,
-			ancestorIds: node.get("ancestorIds") ?? [],
-			participantIds: node.get("participantIds") ?? [],
-			assigneeIds: node.get("assigneeIds") ?? [],
-			childCount: node.get("childCount") ?? 0,
-			doneCount: node.get("doneCount") ?? 0,
-		})),
+	const stored = new Map(
+		plan.snapshots.map((node) => [node.id, node.data()] as const),
 	);
-	const writes = [
-		...plan.updates.map(
-			({ id, fields }) =>
-				(transaction: Transaction) =>
-					transaction.update(nodes.doc(id), fields),
-		),
-		...plan.deleted.map(
-			(id) => (transaction: Transaction) => transaction.delete(nodes.doc(id)),
-		),
-	];
-	for (let start = 0; start < writes.length; start += maxBatchWrites)
-		await withDeletionClaim(home, claimId, (transaction) => {
-			for (const write of writes.slice(start, start + maxBatchWrites))
-				write(transaction);
-		});
-	const clients = await home
-		.collection(apiClientsCollection)
-		.where("ownerUid", "==", uid)
-		.get();
-	await withDeletionClaim(home, claimId, (transaction) => {
-		transaction.delete(home.collection(dashboardsCollection).doc(uid));
-		for (const client of clients.docs) transaction.delete(client.ref);
-	});
+	const [dashboard, clients] = await Promise.all([
+		home.collection(dashboardsCollection).doc(plan.uid).get(),
+		home
+			.collection(apiClientsCollection)
+			.where("ownerUid", "==", plan.uid)
+			.get(),
+	]);
+	await writeUnderClaim(home, claimId, [
+		...plan.updates.map(({ id, fields }) => ({
+			bytes: writeBytes(nodes.doc(id).path, stored.get(id)),
+			write: (transaction: Transaction) =>
+				transaction.update(nodes.doc(id), fields),
+		})),
+		...plan.deleted.map((id) => ({
+			bytes: writeBytes(nodes.doc(id).path, stored.get(id)),
+			write: (transaction: Transaction) => transaction.delete(nodes.doc(id)),
+		})),
+		...[dashboard, ...clients.docs].map((snapshot) => ({
+			bytes: writeBytes(snapshot.ref.path, snapshot.data()),
+			write: (transaction: Transaction) => transaction.delete(snapshot.ref),
+		})),
+	]);
+	await deleteStrandedUploads(home, plan);
 	await withDeletionClaim(home, claimId, (transaction) =>
 		transaction.update(
 			home,
-			new FieldPath("members", uid),
+			new FieldPath("members", plan.uid),
 			FieldValue.delete(),
-			new FieldPath("memberProfiles", uid),
+			new FieldPath("memberProfiles", plan.uid),
 			FieldValue.delete(),
-			new FieldPath("memberEmailHashes", uid),
+			new FieldPath("memberEmailHashes", plan.uid),
 			FieldValue.delete(),
 		),
 	);

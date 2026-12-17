@@ -5,7 +5,7 @@ import { Text, TextInput } from "react-native-paper";
 import { CountingLine } from "@/components/homes/CountingLine";
 import { ConfirmDialog } from "@/components/ui/AppDialog";
 import { PaperIcon } from "@/components/ui/PaperIcon";
-import { countHomeContents, deleteHome } from "@/data/homes";
+import { countHomeContents, deleteHome, hasLeft } from "@/data/homes";
 import { useCountedAction } from "@/hooks/use-counted-action";
 import { formatList } from "@/i18n/format-list";
 import { type Home, membersOf, sameHomeName } from "@/models/home";
@@ -35,7 +35,8 @@ export function DeleteHomeDialog({
 	const { state, confirm, retry } = useCountedAction({
 		visible,
 		count: () => countHomeContents(home.id),
-		run: () => deleteHome(home.id, typed),
+		run: (count) => deleteHome(home.id, typed, count),
+		finished: () => hasLeft(home.id, myUid, true),
 		onDone,
 	});
 
@@ -134,6 +135,9 @@ export function DeleteHomeDialog({
 							</View>
 						))}
 					</View>
+				) : null}
+				{state.status === "ready" && state.changed ? (
+					<Text variant="bodyMedium">{t("members.countChanged")}</Text>
 				) : null}
 				<Text variant="bodyMedium">{t("manageHome.deleteUndo")}</Text>
 				<TextInput

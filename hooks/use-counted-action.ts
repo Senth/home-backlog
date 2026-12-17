@@ -13,24 +13,41 @@ type CallableFailure = { code?: string; message?: string; details?: unknown };
 /**
  * A server action that is counted before it runs: a dry run on open, the count
  * passed back on confirm. The server refuses with `count-changed` and the new
- * count when it moved in between, and with `permission-denied` when an earlier
- * attempt already finished — which is done, not failed.
+ * count when it moved in between. `permission-denied` is done, not failed, only
+ * when `finished` confirms on the server that an earlier attempt went through.
  */
 export function useCountedAction<T>({
 	visible,
 	count,
 	run,
+	finished,
 	onDone,
 }: {
 	visible: boolean;
 	count: () => Promise<T>;
 	run: (count: T) => Promise<void>;
+	finished: () => Promise<boolean>;
 	onDone: () => void;
 }) {
 	const [state, setState] = useState<CountedAction<T>>({ status: "counting" });
-	const latest = useRef({ count, run, onDone });
-	latest.current = { count, run, onDone };
+	const latest = useRef({ count, run, finished, onDone });
+	latest.current = { count, run, finished, onDone };
 	const generation = useRef(0);
+
+	const refused = useCallback(
+		(reason: CallableFailure, step: "count" | "run", mine: number) => {
+			const fail = () => {
+				if (generation.current === mine) setState(failure(reason, step));
+			};
+			if (reason?.code !== "functions/permission-denied") return fail();
+			latest.current.finished().then((done) => {
+				if (generation.current !== mine) return;
+				if (done) latest.current.onDone();
+				else fail();
+			}, fail);
+		},
+		[],
+	);
 
 	const start = useCallback(() => {
 		const mine = ++generation.current;
@@ -45,10 +62,8 @@ export function useCountedAction<T>({
 				if (generation.current === mine)
 					setState({ status: "ready", count: next, changed: false });
 			})
-			.catch((reason: CallableFailure) => {
-				if (generation.current === mine) setState(failure(reason, "count"));
-			});
-	}, []);
+			.catch((reason: CallableFailure) => refused(reason, "count", mine));
+	}, [refused]);
 
 	useEffect(() => {
 		if (!visible) {
@@ -73,18 +88,17 @@ export function useCountedAction<T>({
 			.run(state.count)
 			.then(() => latest.current.onDone())
 			.catch((reason: CallableFailure) => {
-				if (reason?.code === "functions/permission-denied") {
-					latest.current.onDone();
-					return;
-				}
-				if (generation.current !== mine) return;
-				if (reason?.message === "count-changed" && reason.details)
+				if (
+					generation.current === mine &&
+					reason?.message === "count-changed" &&
+					reason.details
+				)
 					setState({
 						status: "ready",
 						count: reason.details as T,
 						changed: true,
 					});
-				else setState(failure(reason, "run"));
+				else refused(reason, "run", mine);
 			});
 	};
 
