@@ -223,10 +223,17 @@
 		"demote": "Make member",
 		"remove": "Remove from home",
 		"removeTitle": "Remove {{name}}?",
-		"removeBody": "They lose access to this home. Anything only they could see — their private tasks — stops being visible to anyone.",
+		"removeBody": "They lose access to this home. Shared cards stay.",
 		"lastAdmin": "Make someone else an admin first.",
 		"manage": "Manage {{name}}",
-		"inviteAllProjects": "Add them to every shared project"
+		"inviteAllProjects": "Add them to every shared project",
+		"removeCount_zero": "They have no private cards.",
+		"removeCount_one": "Their {{count}} private card is deleted, and that cannot be undone.",
+		"removeCount_other": "Their {{count}} private cards are deleted, and that cannot be undone.",
+		"removeCounting": "Counting their private cards",
+		"removeOffline": "You are offline. Removing someone needs a connection.",
+		"countFailed": "Could not count the cards.",
+		"countChanged": "The number changed. Check it again."
 	},
 	"manageHome": {
 		"title": "Manage home",
@@ -234,7 +241,7 @@
 		"saved": "Name saved.",
 		"leave": "Leave this home",
 		"leaveTitle": "Leave {{home}}?",
-		"leaveBody": "You will need a new invitation to come back.",
+		"leaveBody": "You will need a new invitation to come back. Shared cards stay.",
 		"delete": "Delete this home",
 		"deleteTitle": "Delete {{home}}?",
 		"deleteBody": "Every project, location and maintenance task in it is deleted. This cannot be undone.",
@@ -244,7 +251,12 @@
 		"automations": {
 			"title": "Automations with access",
 			"empty": "No automation has written here."
-		}
+		},
+		"leaveCount_zero": "You have no private cards here.",
+		"leaveCount_one": "Your {{count}} private card here is deleted, and that cannot be undone.",
+		"leaveCount_other": "Your {{count}} private cards here are deleted, and that cannot be undone.",
+		"leaveCounting": "Counting your private cards",
+		"leaveOffline": "You are offline. Leaving needs a connection."
 	},
 	"outbox": {
 		"pendingPrivate": "Changes to private when you're back online.",

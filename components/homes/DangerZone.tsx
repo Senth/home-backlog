@@ -3,8 +3,10 @@ import { type Ref, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewInstance } from "react-native";
 import { Button, Text } from "react-native-paper";
+import { RemoveMemberDialog } from "@/components/homes/RemoveMemberDialog";
 import { ConfirmDialog } from "@/components/ui/AppDialog";
-import { deleteHome, removeMember } from "@/data/homes";
+import { useUploadQueue } from "@/contexts/UploadQueueContext";
+import { deleteHome } from "@/data/homes";
 import { type Home, isLastOwner } from "@/models/home";
 import { useAppTheme } from "@/theme";
 import { space, touchTarget } from "@/theme/tokens";
@@ -16,14 +18,25 @@ interface DangerZoneProps {
 	home: Home;
 	myUid: string;
 	onError: () => void;
+	onLeaving: (leaving: boolean) => void;
 }
 
-export function DangerZone({ home, myUid, onError }: DangerZoneProps) {
+export function DangerZone({
+	home,
+	myUid,
+	onError,
+	onLeaving,
+}: DangerZoneProps) {
 	const { t } = useTranslation();
 	const theme = useAppTheme();
 	const router = useRouter();
+	const { removeHome } = useUploadQueue();
 
-	const [confirmLeave, setConfirmLeave] = useState(false);
+	const [confirmLeave, setConfirmLeaveState] = useState(false);
+	const setConfirmLeave = (open: boolean) => {
+		setConfirmLeaveState(open);
+		onLeaving(open);
+	};
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const leaveButtonRef = useRef<ViewInstance | null>(null);
 	const deleteButtonRef = useRef<ViewInstance | null>(null);
@@ -91,17 +104,20 @@ export function DangerZone({ home, myUid, onError }: DangerZoneProps) {
 				</Text>
 			)}
 
-			<ConfirmDialog
+			<RemoveMemberDialog
 				visible={confirmLeave}
 				onDismiss={() => setConfirmLeave(false)}
-				onConfirm={() => {
-					setConfirmLeave(false);
-					leaveFor(() => removeMember(home.id, myUid));
+				onDone={() => {
+					removeHome(home.id)
+						.catch((reason) => {
+							console.error("Could not clear this home's uploads:", reason);
+						})
+						.finally(() => router.replace("/homes"));
 				}}
+				homeId={home.id}
+				uid={myUid}
+				leaving
 				title={t("manageHome.leaveTitle", { home: home.name })}
-				body={t("manageHome.leaveBody")}
-				confirmLabel={t("manageHome.leave")}
-				destructive
 				testID={leaveDialogTestID}
 				returnFocusTo={leaveButtonRef}
 			/>

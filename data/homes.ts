@@ -217,12 +217,39 @@ export function setMemberRole(
 	return updateDoc(homeRef(homeId), { [`members.${uid}`]: role });
 }
 
-/** Removing somebody takes their profile and hash with them. */
-export function removeMember(homeId: string, uid: string): Promise<void> {
-	return updateDoc(homeRef(homeId), {
-		[`members.${uid}`]: deleteField(),
-		[`memberProfiles.${uid}`]: deleteField(),
-		[`memberEmailHashes.${uid}`]: deleteField(),
+export interface MemberRemoval {
+	privateCards: number;
+}
+
+function removeMemberCall() {
+	return httpsCallable<
+		{
+			homeId: string;
+			uid: string;
+			dryRun: boolean;
+			expectedPrivateCards?: number;
+		},
+		MemberRemoval
+	>(functions, "removeMember", { timeout: 540_000 });
+}
+
+export async function countPrivateCards(
+	homeId: string,
+	uid: string,
+): Promise<MemberRemoval> {
+	return (await removeMemberCall()({ homeId, uid, dryRun: true })).data;
+}
+
+export async function removeMember(
+	homeId: string,
+	uid: string,
+	{ privateCards }: MemberRemoval,
+): Promise<void> {
+	await removeMemberCall()({
+		homeId,
+		uid,
+		dryRun: false,
+		expectedPrivateCards: privateCards,
 	});
 }
 

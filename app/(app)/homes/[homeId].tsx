@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { TFunction } from "i18next";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import {
@@ -32,7 +32,7 @@ import {
 	quotaShare,
 	quotaWarning,
 } from "@/models/attachment";
-import { type HomeNameError, homeNameError } from "@/models/home";
+import { type Home, type HomeNameError, homeNameError } from "@/models/home";
 import { useAppTheme } from "@/theme";
 import { contentWidth, icon, space, touchTarget } from "@/theme/tokens";
 
@@ -55,11 +55,15 @@ export default function ManageHome() {
 	const { user } = useAuth();
 	const { homes } = useHome();
 
-	const home = homes.find((candidate) => candidate.id === homeId) ?? null;
+	const [leaving, setLeaving] = useState(false);
+	const lastHome = useRef<Home | null>(null);
+	const found = homes.find((candidate) => candidate.id === homeId) ?? null;
+	if (found) lastHome.current = found;
+	const home = found ?? (leaving ? lastHome.current : null);
 	const myRole = user && home ? (home.members[user.uid] ?? null) : null;
 	const isOwner = myRole === "owner";
 
-	const { invites } = useHomeInvites(home?.id ?? null, isOwner);
+	const { invites } = useHomeInvites(found?.id ?? null, isOwner);
 
 	const [name, setName] = useState<string | null>(null);
 	const [nameError, setNameError] = useState<HomeNameError | null>(null);
@@ -273,7 +277,7 @@ export default function ManageHome() {
 						    an action — and because the one thing a member *can* do about
 						    an automation somebody else owns is go and ask them. */}
 						<Divider />
-						<AutomationsList homeId={home.id} />
+						{found ? <AutomationsList homeId={found.id} /> : null}
 
 						{user ? (
 							<>
@@ -282,6 +286,7 @@ export default function ManageHome() {
 									home={home}
 									myUid={user.uid}
 									onError={() => setNotice("error.saveFailed")}
+									onLeaving={setLeaving}
 								/>
 							</>
 						) : null}

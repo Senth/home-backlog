@@ -873,6 +873,7 @@ LOADING_FILES=()
 for f in "${ALL_TS[@]}"; do
 	[[ "$f" == "components/ui/LoadingIndicator.tsx" ||
 		"$f" == "components/homes/PendingInviteCards.tsx" ||
+		"$f" == "components/homes/RemoveMemberDialog.tsx" ||
 		"$f" == "components/node/AttachmentDropZone.tsx" ||
 		"$f" == "components/node/AttachmentViewer.tsx" ||
 		"$f" == "components/node/BlockerSearchDialog.tsx" ]] && continue
@@ -893,7 +894,7 @@ hits=$(
 )
 if [[ -n "$hits" ]]; then
 	report 26 "arrival waits delayed" FAIL "$hits" \
-		"Use LoadingIndicator for arrival waits; raw ActivityIndicator is reserved for the four action-wait files."
+		"Use LoadingIndicator for arrival waits; raw ActivityIndicator is reserved for the action-wait files."
 else
 	report 26 "arrival waits delayed" ok
 fi
