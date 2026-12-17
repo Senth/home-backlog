@@ -10,6 +10,7 @@ jest.unstable_mockModule("firebase-admin/auth", () => ({
 const { db } = await import("./firestore.js");
 const { deleteAccount } = await import("./delete-account.js");
 const { deleteHome } = await import("./delete-home.js");
+const { removeMember } = await import("./remove-member.js");
 const { homeAccess, homeWrite, recordWrite } = await import("./auth.js");
 const { registerWriteRoutes } = await import("./writes.js");
 const { registerLocationRoutes } = await import("./locations.js");
@@ -72,6 +73,73 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				data: { homeId: home.id },
 				auth: { uid, token: {} },
 			} as Parameters<typeof deleteHome.run>[0]);
+
+		const third = `${uid}-third`;
+		const remove = (data: Record<string, unknown>) =>
+			removeMember.run({
+				data: { homeId: home.id, uid: third, ...data },
+				auth: { uid, token: {} },
+			} as Parameters<typeof removeMember.run>[0]);
+		async function seedThird() {
+			await home.update({
+				[`members.${third}`]: "member",
+				[`memberProfiles.${third}`]: { displayName: "Third" },
+				[`memberEmailHashes.${third}`]: "hash",
+			});
+			await nodes.doc("own").set(
+				node({
+					visibility: "private",
+					participantIds: [third],
+					childCount: 2,
+				}),
+			);
+			await nodes.doc("ownChild").set(
+				node({
+					visibility: "private",
+					parentId: "own",
+					ancestorIds: ["own"],
+					participantIds: [third],
+				}),
+			);
+			await nodes.doc("keptChild").set(
+				node({
+					visibility: "private",
+					parentId: "own",
+					ancestorIds: ["own"],
+					participantIds: [third, other],
+					assigneeIds: [third],
+				}),
+			);
+			await nodes
+				.doc("shared")
+				.set(node({ participantIds: [third], assigneeIds: [third] }));
+			await home.collection("dashboards").doc(third).set({ cards: [] });
+			await home.collection("apiClients").doc("key").set({ ownerUid: third });
+		}
+		async function expectThirdRemoved() {
+			expect((await nodes.doc("own").get()).exists).toBe(false);
+			expect((await nodes.doc("ownChild").get()).exists).toBe(false);
+			expect((await nodes.doc("keptChild").get()).data()).toMatchObject({
+				parentId: null,
+				ancestorIds: [],
+				participantIds: [other],
+				assigneeIds: [],
+			});
+			const shared = (await nodes.doc("shared").get()).data() ?? {};
+			expect(shared.assigneeIds).toEqual([]);
+			expect([...shared.participantIds].sort()).toEqual([uid, other].sort());
+			expect(
+				(await home.collection("dashboards").doc(third).get()).exists,
+			).toBe(false);
+			expect((await home.collection("apiClients").get()).empty).toBe(true);
+			const after = await home.get();
+			expect(Object.keys(after.get("members")).sort()).toEqual(
+				[uid, other].sort(),
+			);
+			expect(after.get(`memberProfiles.${third}`)).toBeUndefined();
+			expect(after.get(`memberEmailHashes.${third}`)).toBeUndefined();
+			expect(after.get("deletionClaim.expiresAt").toMillis()).toBe(0);
+		}
 
 		function node(overrides: Record<string, unknown> = {}) {
 			return {
@@ -471,6 +539,45 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				parentId: "kept",
 				ancestorIds: ["kept"],
 			});
+		});
+
+		it("removes a member with private, shared and nested cards", async () => {
+			await seedThird();
+			await expect(remove({ dryRun: true })).resolves.toEqual({
+				privateCards: 2,
+			});
+			await expect(
+				remove({ dryRun: false, expectedPrivateCards: 2 }),
+			).resolves.toEqual({ privateCards: 2 });
+			await expectThirdRemoved();
+		});
+
+		it("repeats a removal that died halfway", async () => {
+			await seedThird();
+			const prototype = await db.runTransaction(
+				async (transaction) =>
+					Object.getPrototypeOf(transaction) as typeof transaction,
+			);
+			const original = prototype.delete;
+			jest.spyOn(prototype, "delete").mockImplementation(function (
+				this: typeof prototype,
+				...args: Parameters<typeof prototype.delete>
+			) {
+				if (args[0].path === home.collection("dashboards").doc(third).path)
+					throw new Error("member cleanup interrupted");
+				return original.apply(this, args);
+			});
+			await expect(
+				remove({ dryRun: false, expectedPrivateCards: 2 }),
+			).rejects.toThrow("member cleanup interrupted");
+			expect((await nodes.doc("own").get()).exists).toBe(false);
+			expect((await home.get()).get(`members.${third}`)).toBe("member");
+			jest.restoreAllMocks();
+			await expect(remove({ dryRun: true })).resolves.toEqual({
+				privateCards: 0,
+			});
+			await remove({ dryRun: false, expectedPrivateCards: 0 });
+			await expectThirdRemoved();
 		});
 
 		it("keeps a shared root editable by remaining members", async () => {

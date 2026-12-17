@@ -19,3 +19,4 @@ export { onApiKeyDeleted } from "./on-api-key-deleted.js";
 export { onHomeDeleted, onNodeDeleted } from "./on-deleted.js";
 export { onLocationWritten } from "./on-location-written.js";
 export { onObjectDeleted, onObjectFinalized } from "./on-object-written.js";
+export { removeMember } from "./remove-member.js";
