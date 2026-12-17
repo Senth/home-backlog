@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //
-// `yarn test:rules`: the security-rules suite on emulators of its own.
+// `yarn test:rules`: the security-rules suite, then the functions' cascade
+// suite (`CASCADE_EMULATOR_TESTS=1`), on emulators of their own.
 //
 // Allocates a fresh block of ports through `scripts/alloc-ports.mjs` —
 // firestore and storage for the tests, plus the hub and the logging emulator,
@@ -77,7 +78,7 @@ try {
 			"--config",
 			CONFIG_PATH,
 			// jest.config's cwd is the project root — the config file's directory.
-			"jest --config jest.rules.config.js",
+			"jest --config jest.rules.config.js && yarn --cwd functions test account-cascade.emulator",
 		],
 		{
 			stdio: "inherit",
@@ -88,6 +89,7 @@ try {
 				TEMP: tmp,
 				EMULATOR_FIRESTORE_PORT: String(ports.firestore),
 				EMULATOR_STORAGE_PORT: String(ports.storage),
+				CASCADE_EMULATOR_TESTS: "1",
 			},
 		},
 	);
