@@ -17,6 +17,13 @@ function homeAt(homeId: string) {
 	const path = `homes/${homeId}`;
 	return {
 		path,
+		collection: (name: string) => ({
+			doc: (id: string) => ({
+				get: async () => ({
+					get: (field: string) => store.get(`${path}/${name}/${id}`)?.[field],
+				}),
+			}),
+		}),
 		get: async () => ({
 			exists: store.has(path),
 			data: () => store.get(path),
@@ -70,11 +77,18 @@ jest.unstable_mockModule("./firestore.js", () => ({
 	},
 }));
 
+const deleteObject = jest.fn(async (_options: unknown) => {});
+const file = jest.fn((_name: string) => ({ delete: deleteObject }));
+jest.unstable_mockModule("firebase-admin/storage", () => ({
+	getStorage: () => ({ bucket: () => ({ file }) }),
+}));
+
 const { counterUpdate, homeIdOf, onObjectDeleted, onObjectFinalized } =
 	await import("./on-object-written.js");
 
 const HOME = "home-1";
-const PATH = `homes/${HOME}/nodes/node-1/att-1.jpg`;
+const PATH = `homes/${HOME}/nodes/node-1/att-1`;
+const THUMB = `${PATH}_thumb.jpg`;
 
 function documentHome(fields: Record<string, unknown>): void {
 	store.set(`homes/${HOME}`, fields);
@@ -93,6 +107,8 @@ function event(data: {
 
 beforeEach(() => {
 	store.clear();
+	deleteObject.mockClear();
+	file.mockClear();
 });
 
 describe("the path parser", () => {
@@ -142,7 +158,7 @@ describe("counterUpdate", () => {
 
 describe("the finalize handler", () => {
 	it("moves both counters by the size the platform reported", async () => {
-		documentHome({ name: "Home" });
+		documentHome({ name: "Home", members: { uidA: "member" } });
 
 		// Cloud Storage reports `size` as a decimal string in the real event —
 		// the shape that once fed FieldValue.increment a string and killed the
@@ -153,9 +169,68 @@ describe("the finalize handler", () => {
 
 		expect(store.get(`homes/${HOME}`)).toEqual({
 			name: "Home",
+			members: { uidA: "member" },
 			attachmentBytes: 1024,
 			attachmentBytesByUid: { uidA: 1024 },
 		});
+		expect(deleteObject).not.toHaveBeenCalled();
+	});
+
+	it("deletes an object that finalized after its uploader left", async () => {
+		documentHome({ name: "Home", members: { uidB: "owner" } });
+
+		await onObjectFinalized(
+			event({ name: PATH, size: 1024, metadata: { uploadedBy: "uidA" } }),
+		);
+
+		expect(file).toHaveBeenCalledWith(PATH);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
+	});
+
+	it.each([
+		["original", PATH],
+		["thumbnail", THUMB],
+	])(
+		"keeps a leaver's %s that a surviving card still lists",
+		async (_kind, name) => {
+			documentHome({ name: "Home", members: { uidB: "owner" } });
+			store.set(`homes/${HOME}/nodes/node-1`, {
+				attachments: [null, { id: "att-1" }],
+			});
+
+			await onObjectFinalized(
+				event({ name, size: 1024, metadata: { uploadedBy: "uidA" } }),
+			);
+
+			expect(deleteObject).not.toHaveBeenCalled();
+			expect(store.get(`homes/${HOME}`)?.attachmentBytes).toBe(1024);
+		},
+	);
+
+	it("deletes a leaver's thumbnail whose card lists only other attachments", async () => {
+		documentHome({ name: "Home", members: { uidB: "owner" } });
+		store.set(`homes/${HOME}/nodes/node-1`, {
+			attachments: [{ id: "att-2" }],
+		});
+
+		await onObjectFinalized(
+			event({ name: THUMB, size: 1024, metadata: { uploadedBy: "uidA" } }),
+		);
+
+		expect(file).toHaveBeenCalledWith(THUMB);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
+	});
+
+	it("never deletes an object whose name has no attachment id", async () => {
+		await onObjectFinalized(
+			event({
+				name: `homes/${HOME}/nodes/node-1/_thumb.jpg`,
+				size: 1024,
+				metadata: { uploadedBy: "uidA" },
+			}),
+		);
+
+		expect(deleteObject).not.toHaveBeenCalled();
 	});
 
 	it("ignores a path outside the attachment shape without throwing", async () => {
@@ -169,12 +244,13 @@ describe("the finalize handler", () => {
 		expect(store.get(`homes/${HOME}`)).toEqual({ name: "Home" });
 	});
 
-	it("answers a home that is gone with a no-op", async () => {
+	it("deletes an object whose home is gone, without recreating the home", async () => {
 		await onObjectFinalized(
 			event({ name: PATH, size: 1024, metadata: { uploadedBy: "uidA" } }),
 		);
 
 		expect(store.has(`homes/${HOME}`)).toBe(false);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
 	});
 });
 

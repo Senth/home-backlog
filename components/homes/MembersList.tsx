@@ -2,11 +2,11 @@ import { type Ref, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewInstance } from "react-native";
 import { Chip, IconButton, Menu, Text } from "react-native-paper";
-import { ConfirmDialog } from "@/components/ui/AppDialog";
+import { RemoveMemberDialog } from "@/components/homes/RemoveMemberDialog";
 import { AppMenu } from "@/components/ui/AppMenu";
 import { PersonAvatar } from "@/components/ui/PersonAvatar";
 import { Row } from "@/components/ui/Row";
-import { removeMember, setMemberRole } from "@/data/homes";
+import { setMemberRole } from "@/data/homes";
 import {
 	type Home,
 	isLastOwner,
@@ -208,17 +208,14 @@ function MemberRow({
 				}
 			/>
 
-			<ConfirmDialog
+			<RemoveMemberDialog
 				visible={confirmRemove}
 				onDismiss={() => setConfirmRemove(false)}
-				onConfirm={() => {
-					setConfirmRemove(false);
-					change(() => removeMember(home.id, member.uid));
-				}}
+				onDone={() => setConfirmRemove(false)}
+				homeId={home.id}
+				uid={member.uid}
+				leaving={false}
 				title={t("members.removeTitle", { name })}
-				body={t("members.removeBody")}
-				confirmLabel={t("members.remove")}
-				destructive
 				testID={`${removeDialogTestID}-${member.uid}`}
 				// Back to the menu button on cancel. On confirm the row is gone and
 				// the node detached, which `useModalFocus` already falls back from.

@@ -241,6 +241,21 @@ it("refreshes the sibling queue on enqueue and removal, scoped to the uid", asyn
 	expect(first.result.current.items).toEqual([]);
 });
 
+it("drops only this uid's uploads for the home that was left", async () => {
+	const failed = { ...queued, id: "failed", status: "failed" as const };
+	const cabin = { ...queued, id: "cabin", homeId: "stugan" };
+	const anna = { ...queued, id: "anna", uid: otherUid };
+	for (const item of [queued, failed, cabin, anna]) stored.set(item.id, item);
+	const { result } = await open();
+	await waitFor(() => expect(result.current.items).toHaveLength(3));
+
+	await act(() => result.current.removeHome(queued.homeId));
+
+	expect([...stored.keys()]).toEqual(["cabin", "anna"]);
+	expect(result.current.items).toEqual([cabin]);
+	expect(removeQueuedAttachment).not.toHaveBeenCalled();
+});
+
 it("does not discard a queue row whose Storage cleanup is unfinished", async () => {
 	const item = { ...queued, cleanupPaths: ["unremoved"] };
 	stored.set(item.id, item);

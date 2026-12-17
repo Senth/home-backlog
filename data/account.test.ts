@@ -4,6 +4,7 @@ import { clearIndexedDbPersistence } from "firebase/firestore";
 import { deleteAccount, resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData } from "@/data/device-data.web";
 import { accountDeletionKeyPrefix } from "@/models/account-deletion";
+import { callableError } from "@/tests/support/callable-error";
 
 jest.mock("@/config/firebase", () => ({ auth: {}, db: {}, functions: {} }));
 jest.mock("firebase/auth", () => ({ signOut: jest.fn() }));
@@ -82,8 +83,8 @@ it.each([
 			value: indexedDB,
 		});
 
-		await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
-		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid });
+		await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
+		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid, expected: [] });
 		expect(mockStorage.size).toBe(0);
 		await clearDeviceData("/login?deleted=1", uid);
 		expect(replace).toHaveBeenCalledWith("/login?deleted=1");
@@ -99,14 +100,17 @@ it("keeps a durable receipt across a lost response and sign-out when the queue m
 		expect([...mockStorage.values()]).toContain(deletionReceipt);
 		throw new Error("response lost");
 	});
-	await expect(deleteAccount(false, uid)).rejects.toThrow("response lost");
+	await expect(deleteAccount(false, uid, plan)).rejects.toThrow(
+		"response lost",
+	);
 	const { deletionReceipt } = mockCall.mock.calls[0][0];
 	expect(deletionReceipt).toEqual(expect.any(String));
 
-	await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
+	await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
 	expect(mockCall).toHaveBeenLastCalledWith({
 		dryRun: false,
 		uid,
+		expected: [],
 		deletionReceipt,
 	});
 	mockStorage.set("outbox", "some local state");
@@ -142,14 +146,29 @@ it.each(["full", "blocked"])(
 		}
 		jest.mocked(clearIndexedDbPersistence).mockRejectedValueOnce(blocked);
 
-		await expect(deleteAccount(false, uid)).resolves.toEqual(plan);
-		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid });
+		await expect(deleteAccount(false, uid, plan)).resolves.toEqual(plan);
+		expect(mockCall).toHaveBeenCalledWith({ dryRun: false, uid, expected: [] });
 		expect(mockStorage.has(deletionKey)).toBe(false);
 		await expect(
 			clearDeviceData("/login?deleted=1", uid),
 		).resolves.toBeUndefined();
 		expect(signOut).toHaveBeenCalledTimes(1);
 		expect(replace).toHaveBeenCalledWith("/login?deleted=1");
+	},
+);
+
+it.each(["blocked", "recent-login", "count-changed"])(
+	"drops its fresh receipt when the server refuses with %s",
+	async (reason) => {
+		Object.defineProperty(globalThis, "indexedDB", {
+			configurable: true,
+			value: { open: unavailableIndexedDB },
+		});
+		const failure = callableError("failed-precondition", reason);
+		mockCall.mockRejectedValueOnce(failure);
+
+		await expect(deleteAccount(false, uid, plan)).rejects.toBe(failure);
+		expect(mockStorage.has(deletionKey)).toBe(false);
 	},
 );
 
@@ -161,12 +180,10 @@ it("preserves the server error when cancelling a receipt fails", async () => {
 	jest.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
 		throw new DOMException("localStorage is blocked", "SecurityError");
 	});
-	const failure = Object.assign(new Error("recent-login"), {
-		code: "functions/failed-precondition",
-	});
+	const failure = callableError("failed-precondition", "recent-login");
 	mockCall.mockRejectedValueOnce(failure);
 
-	await expect(deleteAccount(false, uid)).rejects.toBe(failure);
+	await expect(deleteAccount(false, uid, plan)).rejects.toBe(failure);
 	expect(mockStorage.has(deletionKey)).toBe(true);
 });
 

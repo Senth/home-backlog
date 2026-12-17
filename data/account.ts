@@ -11,37 +11,52 @@ import {
 	type AccountDeletionPlan,
 	accountDeletionKeyPrefix,
 } from "@/models/account-deletion";
+import { callableReason } from "@/utils/callable-reason";
 
 export function deleteAccount(dryRun: true): Promise<AccountDeletionPlan>;
 export function deleteAccount(
 	dryRun: false,
 	uid: string,
+	shown: AccountDeletionPlan,
 ): Promise<AccountDeletionPlan>;
 export async function deleteAccount(
 	dryRun: boolean,
 	uid?: string,
+	shown?: AccountDeletionPlan,
 ): Promise<AccountDeletionPlan> {
 	const call = httpsCallable<
 		{
 			dryRun: boolean;
 			uid?: string;
 			deletionReceipt?: string;
+			expected?: Pick<
+				AccountDeletionPlan["homes"][number],
+				"homeId" | "outcome" | "privateCardsDeleted"
+			>[];
 		},
 		AccountDeletionPlan
 	>(functions, "deleteAccount", { timeout: 540_000 });
-	if (dryRun || !uid) return (await call({ dryRun })).data;
+	if (dryRun || !uid || !shown) return (await call({ dryRun })).data;
+	const expected = shown.homes.map(
+		({ homeId, outcome, privateCardsDeleted }) => ({
+			homeId,
+			outcome,
+			privateCardsDeleted,
+		}),
+	);
 	return withOutboxLock(`${accountDeletionKeyPrefix}${uid}`, async () => {
 		const intent = await beginAccountDeletion(uid).catch(() => undefined);
-		if (!intent) return (await call({ dryRun, uid })).data;
+		if (!intent) return (await call({ dryRun, uid, expected })).data;
 		const { receipt, fresh } = intent;
 		try {
-			return (await call({ dryRun, uid, deletionReceipt: receipt })).data;
+			return (await call({ dryRun, uid, expected, deletionReceipt: receipt }))
+				.data;
 		} catch (reason) {
-			const failure = reason as { code?: string; message?: string };
 			if (
 				fresh &&
-				failure.code === "functions/failed-precondition" &&
-				["blocked", "recent-login"].includes(failure.message ?? "")
+				["blocked", "recent-login", "count-changed"].includes(
+					callableReason(reason) ?? "",
+				)
 			) {
 				await cancelAccountDeletion(uid, receipt).catch(() => {});
 			}

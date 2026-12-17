@@ -10,6 +10,7 @@ jest.unstable_mockModule("firebase-admin/auth", () => ({
 const { db } = await import("./firestore.js");
 const { deleteAccount } = await import("./delete-account.js");
 const { deleteHome } = await import("./delete-home.js");
+const { removeMember } = await import("./remove-member.js");
 const { homeAccess, homeWrite, recordWrite } = await import("./auth.js");
 const { registerWriteRoutes } = await import("./writes.js");
 const { registerLocationRoutes } = await import("./locations.js");
@@ -62,16 +63,94 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			});
 			return { paused, resume };
 		}
-		const call = (caller = uid) =>
-			deleteAccount.run({
-				data: { dryRun: false },
-				auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
-			} as Parameters<typeof deleteAccount.run>[0]);
-		const removeHome = () =>
+		const call = async (caller = uid) => {
+			const run = (data: Record<string, unknown>) =>
+				deleteAccount.run({
+					data,
+					auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
+				} as Parameters<typeof deleteAccount.run>[0]);
+			const shown = (await run({ dryRun: true })) as { homes: unknown[] };
+			return run({ dryRun: false, expected: shown.homes });
+		};
+		const deleteHomeAs = (data: Record<string, unknown>) =>
 			deleteHome.run({
-				data: { homeId: home.id },
+				data: { homeId: home.id, ...data },
 				auth: { uid, token: {} },
 			} as Parameters<typeof deleteHome.run>[0]);
+		const removeHome = async (data: Record<string, unknown> = {}) =>
+			deleteHomeAs({
+				dryRun: false,
+				name: "Cascade test",
+				expected: await deleteHomeAs({ dryRun: true }),
+				...data,
+			});
+
+		const third = `${uid}-third`;
+		const remove = (data: Record<string, unknown>) =>
+			removeMember.run({
+				data: { homeId: home.id, uid: third, ...data },
+				auth: { uid, token: {} },
+			} as Parameters<typeof removeMember.run>[0]);
+		async function seedThird() {
+			await home.update({
+				[`members.${third}`]: "member",
+				[`memberProfiles.${third}`]: { displayName: "Third" },
+				[`memberEmailHashes.${third}`]: "hash",
+			});
+			await nodes.doc("own").set(
+				node({
+					visibility: "private",
+					participantIds: [third],
+					childCount: 2,
+				}),
+			);
+			await nodes.doc("ownChild").set(
+				node({
+					visibility: "private",
+					parentId: "own",
+					ancestorIds: ["own"],
+					participantIds: [third],
+				}),
+			);
+			await nodes.doc("keptChild").set(
+				node({
+					visibility: "private",
+					parentId: "own",
+					ancestorIds: ["own"],
+					participantIds: [third, other],
+					assigneeIds: [third],
+				}),
+			);
+			await nodes
+				.doc("shared")
+				.set(node({ participantIds: [third], assigneeIds: [third] }));
+			await home.collection("dashboards").doc(third).set({ cards: [] });
+			await home.collection("apiClients").doc("key").set({ ownerUid: third });
+		}
+		async function expectThirdRemoved() {
+			expect((await nodes.doc("own").get()).exists).toBe(false);
+			expect((await nodes.doc("ownChild").get()).exists).toBe(false);
+			expect((await nodes.doc("keptChild").get()).data()).toMatchObject({
+				parentId: null,
+				ancestorIds: [],
+				participantIds: [other],
+				assigneeIds: [],
+			});
+			const shared = (await nodes.doc("shared").get()).data() ?? {};
+			expect(shared.assigneeIds).toEqual([]);
+			expect([...shared.participantIds].sort()).toEqual([uid, other].sort());
+			expect(
+				(await home.collection("dashboards").doc(third).get()).exists,
+			).toBe(false);
+			expect((await home.collection("apiClients").get()).empty).toBe(true);
+			const after = await home.get();
+			expect(Object.keys(after.get("members")).sort()).toEqual(
+				[uid, other].sort(),
+			);
+			expect(after.get(`memberProfiles.${third}`)).toBeUndefined();
+			expect(after.get(`memberEmailHashes.${third}`)).toBeUndefined();
+			expect(after.get("deletionClaim.expiresAt").toMillis()).toBe(0);
+		}
 
 		function node(overrides: Record<string, unknown> = {}) {
 			return {
@@ -454,8 +533,9 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				return remove.apply(this, args);
 			});
 			await expect(call()).rejects.toThrow("node cleanup interrupted");
-			expect((await nodes.doc("deleted").get()).exists).toBe(false);
+			expect((await nodes.doc("deleted").get()).exists).toBe(true);
 			expect((await nodes.doc("parent").get()).exists).toBe(true);
+			expect((await nodes.doc("kept").get()).get("parentId")).toBe("parent");
 			jest.restoreAllMocks();
 			await call();
 			expect((await nodes.doc("parent").get()).exists).toBe(false);
@@ -472,6 +552,45 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			});
 		});
 
+		it("removes a member with private, shared and nested cards", async () => {
+			await seedThird();
+			await expect(remove({ dryRun: true })).resolves.toEqual({
+				privateCards: 2,
+			});
+			await expect(
+				remove({ dryRun: false, expectedPrivateCards: 2 }),
+			).resolves.toEqual({ privateCards: 2 });
+			await expectThirdRemoved();
+		});
+
+		it("repeats a removal that died halfway", async () => {
+			await seedThird();
+			const prototype = await db.runTransaction(
+				async (transaction) =>
+					Object.getPrototypeOf(transaction) as typeof transaction,
+			);
+			const original = prototype.update;
+			jest.spyOn(prototype, "update").mockImplementation(function (
+				this: typeof prototype,
+				...args: Parameters<typeof prototype.update>
+			) {
+				if (args[0].path === home.path && args.length > 2)
+					throw new Error("member cleanup interrupted");
+				return original.apply(this, args);
+			});
+			await expect(
+				remove({ dryRun: false, expectedPrivateCards: 2 }),
+			).rejects.toThrow("member cleanup interrupted");
+			expect((await nodes.doc("own").get()).exists).toBe(false);
+			expect((await home.get()).get(`members.${third}`)).toBe("member");
+			jest.restoreAllMocks();
+			await expect(remove({ dryRun: true })).resolves.toEqual({
+				privateCards: 0,
+			});
+			await remove({ dryRun: false, expectedPrivateCards: 0 });
+			await expectThirdRemoved();
+		});
+
 		it("keeps a shared root editable by remaining members", async () => {
 			await nodes.doc("root").set(node());
 			await call();
@@ -483,6 +602,57 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			});
 			expect(await response.text()).not.toContain("PERMISSION_DENIED");
 			expect(response.status).toBe(200);
+		});
+
+		it("refuses an account deletion whose claimed plan moved, writing nothing and releasing the claim", async () => {
+			const run = (data: Record<string, unknown>) =>
+				deleteAccount.run({
+					data,
+					auth: { uid, token: { auth_time: Date.now() / 1000 } },
+				} as Parameters<typeof deleteAccount.run>[0]);
+			const shown = (await run({ dryRun: true })) as {
+				homes: { privateCardsDeleted: number }[];
+			};
+			await nodes.doc("mine").set(node({ visibility: "private" }));
+
+			await expect(
+				run({ dryRun: false, expected: shown.homes }),
+			).rejects.toMatchObject({
+				message: "count-changed",
+				details: {
+					homes: [
+						expect.objectContaining({
+							outcome: "leave",
+							privateCardsDeleted: shown.homes[0].privateCardsDeleted + 1,
+						}),
+					],
+				},
+			});
+			expect((await nodes.doc("mine").get()).exists).toBe(true);
+			const after = await home.get();
+			expect(after.get(`members.${uid}`)).toBe("owner");
+			expect(after.get("deletionClaim.expiresAt").toMillis()).toBe(0);
+		});
+
+		it("lets an admin delete a home shared by three members", async () => {
+			await seedThird();
+			await nodes
+				.doc("attached")
+				.set(node({ attachments: [{ id: "one" }, null, { id: "two" }] }));
+			await home.collection("locations").doc("place").set({ title: "Hall" });
+			await expect(removeHome({ dryRun: true })).resolves.toEqual({
+				cards: 5,
+				places: 1,
+				files: 2,
+			});
+			await expect(removeHome({ name: "Cascade" })).rejects.toMatchObject({
+				code: "failed-precondition",
+				message: "name-mismatch",
+			});
+			expect((await nodes.doc("own").get()).exists).toBe(true);
+			await removeHome({ name: " cascade TEST " });
+			expect((await home.get()).exists).toBe(false);
+			expect(await home.listCollections()).toEqual([]);
 		});
 
 		it("retains the home when descendant deletion fails and retries the callable", async () => {

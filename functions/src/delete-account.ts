@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
-import { FieldPath, FieldValue } from "firebase-admin/firestore";
+import { type DocumentReference, FieldPath } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { planAccountDeletion } from "./account-plan.js";
 import {
-	apiClientsCollection,
 	apiKeysCollection,
-	dashboardsCollection,
 	db,
 	homesCollection,
 	nodesCollection,
@@ -17,8 +15,8 @@ import {
 	deleteHomeTree,
 	deletionClaim,
 	releaseDeletionClaim,
-	withDeletionClaim,
 } from "./home-cascade.js";
+import { type LeavePlan, leaveHome, readLeavePlan } from "./leave-home.js";
 import { region } from "./options.js";
 
 function receiptRef(uid: string, receipt: unknown) {
@@ -41,6 +39,7 @@ export const deleteAccount = onCall(
 			uid?: unknown;
 			deletionReceipt?: unknown;
 			checkDeletionReceipt?: unknown;
+			expected?: unknown;
 		} | null;
 		if (input?.checkDeletionReceipt !== undefined) {
 			if (typeof input.uid !== "string" || !input.uid || input.uid.length > 128)
@@ -70,6 +69,21 @@ export const deleteAccount = onCall(
 		if (typeof dryRun !== "boolean") {
 			throw new HttpsError("invalid-argument", "dryRun must be a boolean.");
 		}
+		const expected = input?.expected;
+		if (
+			!dryRun &&
+			!(
+				Array.isArray(expected) &&
+				expected.every(
+					(home) =>
+						typeof home?.homeId === "string" &&
+						["delete", "leave"].includes(home.outcome) &&
+						Number.isSafeInteger(home.privateCardsDeleted) &&
+						home.privateCardsDeleted >= 0,
+				)
+			)
+		)
+			throw new HttpsError("invalid-argument", "Invalid deletion plan.");
 		if (input?.uid !== undefined && input.uid !== uid)
 			throw new HttpsError(
 				"permission-denied",
@@ -88,7 +102,7 @@ export const deleteAccount = onCall(
 			membershipQuery.get(),
 			userRef.collection(apiKeysCollection).get(),
 		]);
-		let homes = await Promise.all(
+		const homes = await Promise.all(
 			membership.docs.map(async (home) => {
 				const participants = await home.ref
 					.collection(nodesCollection)
@@ -103,8 +117,6 @@ export const deleteAccount = onCall(
 						visibility: node.get("visibility") as string,
 						participantIds: node.get("participantIds") as string[],
 					})),
-					participants,
-					ref: home.ref,
 				};
 			}),
 		);
@@ -155,106 +167,32 @@ export const deleteAccount = onCall(
 		});
 		plan = claimed.plan;
 		try {
-			homes = await Promise.all(
-				claimed.homes.map(async (home) => ({
-					...home,
-					participants: await home.ref.collection(nodesCollection).get(),
-				})),
-			);
-			const leaving = homes.filter((home) =>
-				plan.homes.some(
-					(entry) => entry.homeId === home.homeId && entry.outcome === "leave",
-				),
-			);
-			for (const home of leaving) {
-				const nodes = home.participants.docs;
-				const deleted = new Set(
-					nodes
-						.filter((node) => {
-							const participants = node.get("participantIds") as
-								| string[]
-								| undefined;
-							return (
-								node.get("visibility") === "private" &&
-								participants?.length === 1 &&
-								participants[0] === uid
-							);
-						})
-						.map((node) => node.id),
+			const leaves: [DocumentReference, LeavePlan][] = [];
+			for (const entry of plan.homes) {
+				const home = claimed.homes.find(
+					({ homeId }) => homeId === entry.homeId,
 				);
-				const retained = nodes
-					.filter((node) => !deleted.has(node.id))
-					.map((node) => {
-						const ancestorIds = (
-							(node.get("ancestorIds") ?? []) as string[]
-						).filter((id) => !deleted.has(id));
-						return { node, ancestorIds, parentId: ancestorIds.at(-1) ?? null };
-					});
-				const remainingMembers = Object.keys(home.members).filter(
-					(member) => member !== uid,
-				);
-				const counts = new Map<
-					string,
-					{ childCount: number; doneCount: number }
-				>();
-				for (const { node, parentId } of retained) {
-					if (parentId === null) continue;
-					const count = counts.get(parentId) ?? { childCount: 0, doneCount: 0 };
-					count.childCount += 1;
-					if (node.get("status") === "done") count.doneCount += 1;
-					counts.set(parentId, count);
-				}
-				for (const { node, ancestorIds, parentId } of retained) {
-					const participants = (
-						(node.get("participantIds") ?? []) as string[]
-					).filter((member) => member !== uid);
-					await withDeletionClaim(home.ref, claim.id, (transaction) =>
-						transaction.update(node.ref, {
-							parentId,
-							ancestorIds,
-							...(counts.get(node.id) ?? { childCount: 0, doneCount: 0 }),
-							participantIds:
-								parentId === null &&
-								node.get("visibility") === "shared" &&
-								participants.length === 0
-									? remainingMembers
-									: participants,
-							assigneeIds: FieldValue.arrayRemove(uid),
-						}),
-					);
-				}
-				for (const node of nodes)
-					if (deleted.has(node.id))
-						await withDeletionClaim(home.ref, claim.id, (transaction) =>
-							transaction.delete(node.ref),
-						);
+				if (entry.outcome !== "leave" || !home) continue;
+				const leave = await readLeavePlan(home.ref, uid, home.members);
+				leaves.push([home.ref, leave]);
+				entry.privateCardsDeleted = leave.deleted.length;
 			}
-			for (const home of leaving) {
-				await withDeletionClaim(home.ref, claim.id, (transaction) =>
-					transaction.delete(
-						home.ref.collection(dashboardsCollection).doc(uid),
-					),
-				);
-				const clients = await home.ref
-					.collection(apiClientsCollection)
-					.where("ownerUid", "==", uid)
-					.get();
-				for (const client of clients.docs)
-					await withDeletionClaim(home.ref, claim.id, (transaction) =>
-						transaction.delete(client.ref),
+			const shown = new Map(
+				(expected as typeof plan.homes).map((home) => [home.homeId, home]),
+			);
+			if (
+				shown.size !== plan.homes.length ||
+				plan.homes.some((home) => {
+					const seen = shown.get(home.homeId);
+					return (
+						seen?.outcome !== home.outcome ||
+						(home.outcome === "leave" &&
+							seen.privateCardsDeleted !== home.privateCardsDeleted)
 					);
-				await withDeletionClaim(home.ref, claim.id, (transaction) =>
-					transaction.update(
-						home.ref,
-						new FieldPath("members", uid),
-						FieldValue.delete(),
-						new FieldPath("memberProfiles", uid),
-						FieldValue.delete(),
-						new FieldPath("memberEmailHashes", uid),
-						FieldValue.delete(),
-					),
-				);
-			}
+				})
+			)
+				throw new HttpsError("failed-precondition", "count-changed", plan);
+			for (const [ref, leave] of leaves) await leaveHome(ref, claim.id, leave);
 			for (const home of plan.homes.filter(
 				(home) => home.outcome === "delete",
 			)) {

@@ -76,7 +76,7 @@ Google account is needed locally.
 | `yarn invariants`                        | The grep-shaped `CLAUDE.md` invariants (`scripts/check-invariants.sh`) |
 | `yarn typecheck`                         | `tsc --noEmit`                                                         |
 | `yarn test`                              | Unit tests                                                             |
-| `yarn test:rules`                        | Security rules against the emulators                                   |
+| `yarn test:rules`                        | Security rules, then the functions cascade suite, on the emulators     |
 | `yarn e2e`                               | End-to-end + craft suite (Playwright + axe); needs the stack up        |
 | `yarn e2e:report`                        | Open the last `yarn e2e` HTML report                                   |
 | `yarn build:web`                         | Static web export to `dist/`                                           |

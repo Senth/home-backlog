@@ -6,7 +6,7 @@ import {
 	assertSucceeds,
 	type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, setDoc } from "firebase/firestore";
+import { doc, setDoc, Timestamp } from "firebase/firestore";
 import {
 	getDownloadURL,
 	ref,
@@ -202,6 +202,30 @@ describe("the home ceiling", () => {
 				attachmentBytes: 1024 * 1024 * 1024 - 1,
 			});
 		});
+
+		await assertSucceeds(upload(attachmentPath, 1));
+	});
+});
+
+describe("a deletion claim", () => {
+	function claimed(expiresAt: Timestamp) {
+		return seed(env, async (db) => {
+			await setDoc(doc(db, `homes/${HOME_ID}`), {
+				name: "Home",
+				members: ownerAndMember(),
+				deletionClaim: { id: "claim", expiresAt },
+			});
+		});
+	}
+
+	it("refuses an upload while a leave or delete holds the home", async () => {
+		await claimed(Timestamp.fromMillis(Date.now() + 600_000));
+
+		await assertFails(upload(attachmentPath, 1));
+	});
+
+	it("accepts an upload once the claim is released", async () => {
+		await claimed(Timestamp.fromMillis(0));
 
 		await assertSucceeds(upload(attachmentPath, 1));
 	});

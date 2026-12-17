@@ -47,6 +47,15 @@ service firebase.storage {
             .data.get('attachmentBytes', 0) < 1024 * 1024 * 1024;
       }
 
+      // A leave, removal or home deletion holds the claim while it sweeps
+      // unlisted uploads; an upload landing behind that sweep would never be
+      // listed or cleaned up. Released claims carry an expiry in the past.
+      function unclaimed() {
+        let claim = firestore.get(/databases/(default)/documents/homes/$(homeId))
+            .data.get('deletionClaim', null);
+        return claim == null || claim.expiresAt <= request.time;
+      }
+
       // Any member may read and delete what the household can already see on
       // the card — ownership is a concept this app does not have.
       allow read, delete: if isMember();
@@ -61,8 +70,9 @@ service firebase.storage {
       allow create: if isMember()
         && request.resource.size < 20 * 1024 * 1024
         && allowedType()
-        && request.resource.metadata.uploadedBy == request.auth.uid
-        && underQuota();
+        && request.resource.metadata.get('uploadedBy', null) == request.auth.uid
+        && underQuota()
+        && unclaimed();
 
       allow update: if false;
     }

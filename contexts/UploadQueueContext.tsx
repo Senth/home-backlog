@@ -37,6 +37,7 @@ type QueueActions = {
 	) => Promise<PromiseSettledResult<QueuedUpload>[]>;
 	retry: (id: string) => Promise<void>;
 	remove: (id: string, options?: { onlyPending: boolean }) => Promise<void>;
+	removeHome: (homeId: string) => Promise<void>;
 };
 type UploadQueueContextType = QueueActions & {
 	items: QueuedUpload[];
@@ -340,6 +341,13 @@ export function UploadQueueProvider({
 					await remove(id);
 				});
 			},
+			async removeHome(homeId) {
+				await changeQueue(async (_put, remove) => {
+					for (const item of await store.listByUid(uid)) {
+						if (item.homeId === homeId) await remove(item.id);
+					}
+				});
+			},
 		};
 
 		void withOutboxLock(storeLock, refresh);
@@ -371,6 +379,7 @@ export function UploadQueueProvider({
 			enqueue: async (...args) => currentActions().enqueue(...args),
 			retry: async (id) => currentActions().retry(id),
 			remove: async (...args) => currentActions().remove(...args),
+			removeHome: async (homeId) => currentActions().removeHome(homeId),
 		};
 	}, []);
 

@@ -67,7 +67,6 @@ jest.mock("expo-router", () => {
 	const { createElement } = require("react") as typeof import("react");
 	const { Text } = require("react-native") as typeof import("react-native");
 	return {
-		usePathname: () => "/overview",
 		Slot: () =>
 			mockUser
 				? createElement(require("@/app/(app)/_layout").default)
@@ -242,4 +241,15 @@ it("replaces the provider immediately when the signed-in uid changes", async () 
 	await act(() => answer(["Anna's home"]));
 	expect(screen.getByText("Anna's home")).toBeTruthy();
 	expect(subscribeWithRetry).toHaveBeenCalledTimes(2);
+});
+
+it("asks which home once the open one is lost, even with only one left", async () => {
+	jest.mocked(isLoaded).mockReturnValue(true);
+	await render(<RootLayout />);
+	await act(() => answer());
+	expect(screen.getByText("Stugan")).toBeTruthy();
+
+	await act(() => answer(["Huset"]));
+
+	expect(screen.getByText("Choose home")).toBeTruthy();
 });

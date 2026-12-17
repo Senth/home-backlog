@@ -8,6 +8,7 @@ import {
 	deleteField,
 	doc,
 	FieldPath,
+	getDocFromServer,
 	getDocs,
 	type Query,
 	type QueryDocumentSnapshot,
@@ -217,12 +218,55 @@ export function setMemberRole(
 	return updateDoc(homeRef(homeId), { [`members.${uid}`]: role });
 }
 
-/** Removing somebody takes their profile and hash with them. */
-export function removeMember(homeId: string, uid: string): Promise<void> {
-	return updateDoc(homeRef(homeId), {
-		[`members.${uid}`]: deleteField(),
-		[`memberProfiles.${uid}`]: deleteField(),
-		[`memberEmailHashes.${uid}`]: deleteField(),
+export interface MemberRemoval {
+	privateCards: number;
+}
+
+function removeMemberCall() {
+	return httpsCallable<
+		{
+			homeId: string;
+			uid: string;
+			dryRun: boolean;
+			expectedPrivateCards?: number;
+		},
+		MemberRemoval
+	>(functions, "removeMember", { timeout: 540_000 });
+}
+
+export async function countPrivateCards(
+	homeId: string,
+	uid: string,
+): Promise<MemberRemoval> {
+	return (await removeMemberCall()({ homeId, uid, dryRun: true })).data;
+}
+
+/** For `self`, a denied read cannot tell "left" from "locked out": `unreadable`. */
+export async function hasLeft(
+	homeId: string,
+	uid: string,
+	self: boolean,
+): Promise<"left" | "member" | "unreadable"> {
+	try {
+		const home = await getDocFromServer(homeRef(homeId));
+		return Object.hasOwn(home.data()?.members ?? {}, uid) ? "member" : "left";
+	} catch (reason) {
+		if (self && (reason as { code?: string }).code === "permission-denied")
+			return "unreadable";
+		throw reason;
+	}
+}
+
+export async function removeMember(
+	homeId: string,
+	uid: string,
+	{ privateCards }: MemberRemoval,
+): Promise<void> {
+	await removeMemberCall()({
+		homeId,
+		uid,
+		dryRun: false,
+		expectedPrivateCards: privateCards,
 	});
 }
 
@@ -293,15 +337,34 @@ export function deleteLabel(homeId: string, labelId: string): Promise<void> {
 	return updateDoc(homeRef(homeId), { [`labels.${labelId}`]: deleteField() });
 }
 
-export async function deleteHome(homeId: string): Promise<void> {
-	const call = httpsCallable<{ homeId: string }, void>(
-		functions,
-		"deleteHome",
+export interface HomeContents {
+	cards: number;
+	places: number;
+	files: number;
+}
+
+function deleteHomeCall() {
+	return httpsCallable<
 		{
-			timeout: 540_000,
+			homeId: string;
+			dryRun: boolean;
+			name?: string;
+			expected?: HomeContents;
 		},
-	);
-	await call({ homeId });
+		HomeContents
+	>(functions, "deleteHome", { timeout: 540_000 });
+}
+
+export async function countHomeContents(homeId: string): Promise<HomeContents> {
+	return (await deleteHomeCall()({ homeId, dryRun: true })).data;
+}
+
+export async function deleteHome(
+	homeId: string,
+	name: string,
+	expected: HomeContents,
+): Promise<void> {
+	await deleteHomeCall()({ homeId, dryRun: false, name, expected });
 }
 
 export function sendInvite(

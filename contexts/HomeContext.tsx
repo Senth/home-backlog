@@ -91,6 +91,7 @@ export function HomeProvider({
 	 * below lists it as a dependency, so bumping it is what opens a new listener.
 	 */
 	const [attempt, setAttempt] = useState(0);
+	const seenIds = useRef(new Set<string>());
 
 	const uid = user?.uid;
 
@@ -144,6 +145,7 @@ export function HomeProvider({
 		if (attempt === 0) {
 			setHomesLoaded(false);
 			setHomesFailed(false);
+			seenIds.current = new Set();
 		}
 		setRetrying(attempt > 0);
 
@@ -161,6 +163,7 @@ export function HomeProvider({
 					error,
 				),
 			(snapshot) => {
+				for (const home of snapshot.docs) seenIds.current.add(home.id);
 				setHomes(
 					snapshot.docs
 						.map(toHome)
@@ -194,7 +197,7 @@ export function HomeProvider({
 	const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
 	const homeIds = useMemo(() => homes.map((home) => home.id), [homes]);
-	const activeHomeId = resolveActiveHomeId(homeIds, storedId);
+	const activeHomeId = resolveActiveHomeId(homeIds, storedId, seenIds.current);
 	const activeHome = homes.find((home) => home.id === activeHomeId) ?? null;
 
 	const setActiveHome = useCallback((homeId: string) => {

@@ -40,7 +40,7 @@ describe("planAccountDeletion", () => {
 		]);
 	});
 
-	it("counts only private cards whose sole participant is the caller", () => {
+	it("counts private cards no remaining member participates in", () => {
 		const snapshot = {
 			uid,
 			homes: [
@@ -51,6 +51,7 @@ describe("planAccountDeletion", () => {
 						{ visibility: "private", participantIds: [uid] },
 						{ visibility: "private", participantIds: [uid] },
 						{ visibility: "private", participantIds: [uid, "other"] },
+						{ visibility: "private", participantIds: [uid, "ex-member"] },
 						{ visibility: "private", participantIds: ["other"] },
 						{ visibility: "shared", participantIds: [uid] },
 						{ visibility: "private", participantIds: [] },
@@ -68,7 +69,7 @@ describe("planAccountDeletion", () => {
 					name: home.name,
 					outcome: "leave",
 					otherMembers: ["Anna"],
-					privateCardsDeleted: 2,
+					privateCardsDeleted: 3,
 				},
 			],
 			apiKeys: [{ name: "Garden helper" }],

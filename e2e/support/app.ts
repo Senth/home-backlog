@@ -39,7 +39,9 @@ export async function deleteThrowawayHome(
 	await page.getByRole("button", { name: `Manage ${homeName}` }).click();
 	await page.waitForURL(/\/homes\/[^/]+$/);
 	await page.getByRole("button", { name: enUS.manageHome.delete }).click();
-	await page
+	const dialog = page.getByTestId("delete-home-dialog");
+	await dialog.getByRole("textbox").fill(homeName);
+	await dialog
 		.getByRole("button", { name: enUS.manageHome.deleteConfirm, exact: true })
 		.click();
 	await page.waitForURL("**/homes", { timeout: 30_000 });

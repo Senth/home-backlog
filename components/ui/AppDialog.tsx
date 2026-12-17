@@ -99,11 +99,13 @@ interface ConfirmDialogProps {
 	onDismiss: () => void;
 	onConfirm: () => void;
 	title: string;
-	body: string;
+	body?: string;
+	children?: ReactNode;
 	confirmLabel: string;
 	/** Paints the confirming action in the error color and never as the default. */
 	destructive?: boolean;
 	loading?: boolean;
+	confirmDisabled?: boolean;
 	testID: string;
 	returnFocusTo?: RefObject<ViewInstance | null>;
 }
@@ -122,9 +124,11 @@ export function ConfirmDialog({
 	onConfirm,
 	title,
 	body,
+	children,
 	confirmLabel,
 	destructive = false,
 	loading = false,
+	confirmDisabled = false,
 	testID,
 	returnFocusTo,
 }: ConfirmDialogProps) {
@@ -154,7 +158,7 @@ export function ConfirmDialog({
 					mode="text"
 					onPress={onConfirm}
 					loading={loading}
-					disabled={loading}
+					disabled={loading || confirmDisabled}
 					textColor={destructive ? theme.colors.error : theme.colors.primary}
 					contentStyle={{ minHeight: touchTarget }}
 				>
@@ -162,7 +166,8 @@ export function ConfirmDialog({
 				</Button>,
 			]}
 		>
-			<Text variant="bodyMedium">{body}</Text>
+			{body ? <Text variant="bodyMedium">{body}</Text> : null}
+			{children}
 		</AppDialog>
 	);
 }
