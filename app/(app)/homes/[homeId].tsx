@@ -285,7 +285,6 @@ export default function ManageHome() {
 								<DangerZone
 									home={home}
 									myUid={user.uid}
-									onError={() => setNotice("error.saveFailed")}
 									onLeaving={setLeaving}
 								/>
 							</>

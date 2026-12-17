@@ -10,6 +10,7 @@ import {
 	membersOf,
 	normalizeEmail,
 	ownerCount,
+	sameHomeName,
 } from "@/models/home";
 
 function home(overrides: Partial<Home> = {}): Home {
@@ -122,6 +123,22 @@ describe("homeNameError", () => {
 		// Trailing spaces are not what makes a name too long, and the value that
 		// is written is trimmed — so the message must not fire on whitespace.
 		expect(homeNameError(`${"a".repeat(maxHomeNameLength)}    `)).toBeNull();
+	});
+});
+
+describe("sameHomeName", () => {
+	it("ignores capitals and outer spaces", () => {
+		expect(sameHomeName("  huSET ", "Huset")).toBe(true);
+	});
+
+	it("matches a name typed in decomposed form", () => {
+		expect(sameHomeName("Stuga\u0308n", "Stugän")).toBe(true);
+	});
+
+	it("refuses anything else", () => {
+		expect(sameHomeName("", "Huset")).toBe(false);
+		expect(sameHomeName("Huse", "Huset")).toBe(false);
+		expect(sameHomeName("Hu set", "Huset")).toBe(false);
 	});
 });
 

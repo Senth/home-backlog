@@ -150,6 +150,12 @@ export function homeNameError(name: string): HomeNameError | null {
 	return null;
 }
 
+/** The typed confirmation against the home's name, folded as `deleteHome` folds it. */
+export function sameHomeName(typed: string, name: string): boolean {
+	const fold = (value: string) => value.normalize("NFC").trim().toLowerCase();
+	return fold(typed) === fold(name);
+}
+
 /**
  * Deliberately permissive: "something@something.something, no spaces". The
  * authority on whether an address exists is whether its owner ever signs in

@@ -873,7 +873,7 @@ LOADING_FILES=()
 for f in "${ALL_TS[@]}"; do
 	[[ "$f" == "components/ui/LoadingIndicator.tsx" ||
 		"$f" == "components/homes/PendingInviteCards.tsx" ||
-		"$f" == "components/homes/RemoveMemberDialog.tsx" ||
+		"$f" == "components/homes/CountingLine.tsx" ||
 		"$f" == "components/node/AttachmentDropZone.tsx" ||
 		"$f" == "components/node/AttachmentViewer.tsx" ||
 		"$f" == "components/node/BlockerSearchDialog.tsx" ]] && continue

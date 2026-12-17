@@ -1,11 +1,11 @@
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewInstance } from "react-native";
-import { ActivityIndicator, Text } from "react-native-paper";
+import { Text } from "react-native-paper";
+import { CountingLine } from "@/components/homes/CountingLine";
 import { ConfirmDialog } from "@/components/ui/AppDialog";
 import { countPrivateCards, removeMember } from "@/data/homes";
 import { useCountedAction } from "@/hooks/use-counted-action";
-import { useAppTheme } from "@/theme";
 import { space } from "@/theme/tokens";
 
 interface RemoveMemberDialogProps {
@@ -32,7 +32,6 @@ export function RemoveMemberDialog({
 	returnFocusTo,
 }: RemoveMemberDialogProps) {
 	const { t } = useTranslation();
-	const theme = useAppTheme();
 	const { state, confirm, retry } = useCountedAction({
 		visible,
 		count: () => countPrivateCards(homeId, uid),
@@ -81,26 +80,11 @@ export function RemoveMemberDialog({
 			<View style={{ gap: space.md }}>
 				<Text variant="bodyMedium">{content}</Text>
 				{state.status === "counting" ? (
-					<View
-						style={{
-							flexDirection: "row",
-							alignItems: "center",
-							gap: space.md,
-						}}
-					>
-						<ActivityIndicator
-							size="small"
-							color={theme.colors.onSurfaceVariant}
-						/>
-						<Text
-							variant="bodyMedium"
-							style={{ color: theme.colors.onSurfaceVariant }}
-						>
-							{t(
-								leaving ? "manageHome.leaveCounting" : "members.removeCounting",
-							)}
-						</Text>
-					</View>
+					<CountingLine
+						label={t(
+							leaving ? "manageHome.leaveCounting" : "members.removeCounting",
+						)}
+					/>
 				) : null}
 				{note ? <Text variant="bodyMedium">{note}</Text> : null}
 			</View>

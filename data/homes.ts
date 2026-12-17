@@ -320,15 +320,25 @@ export function deleteLabel(homeId: string, labelId: string): Promise<void> {
 	return updateDoc(homeRef(homeId), { [`labels.${labelId}`]: deleteField() });
 }
 
-export async function deleteHome(homeId: string): Promise<void> {
-	const call = httpsCallable<{ homeId: string }, void>(
-		functions,
-		"deleteHome",
-		{
-			timeout: 540_000,
-		},
-	);
-	await call({ homeId });
+export interface HomeContents {
+	cards: number;
+	places: number;
+	files: number;
+}
+
+function deleteHomeCall() {
+	return httpsCallable<
+		{ homeId: string; dryRun: boolean; name?: string },
+		HomeContents
+	>(functions, "deleteHome", { timeout: 540_000 });
+}
+
+export async function countHomeContents(homeId: string): Promise<HomeContents> {
+	return (await deleteHomeCall()({ homeId, dryRun: true })).data;
+}
+
+export async function deleteHome(homeId: string, name: string): Promise<void> {
+	await deleteHomeCall()({ homeId, dryRun: false, name });
 }
 
 export function sendInvite(
