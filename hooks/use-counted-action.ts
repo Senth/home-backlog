@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isOnline } from "@/hooks/use-online-status";
+import { isOnline, useOnlineStatus } from "@/hooks/use-online-status";
+import { callableReason } from "@/utils/callable-reason";
 
 export type CountedAction<T> =
 	| { status: "counting" }
@@ -77,6 +78,12 @@ export function useCountedAction<T>({
 		};
 	}, [visible, start]);
 
+	const online = useOnlineStatus();
+	const offline = state.status === "offline";
+	useEffect(() => {
+		if (visible && online && offline) start();
+	}, [visible, online, offline, start]);
+
 	const confirm = () => {
 		if (state.status !== "ready") return;
 		if (!isOnline()) {
@@ -91,7 +98,7 @@ export function useCountedAction<T>({
 			.catch((reason: CallableFailure) => {
 				if (
 					generation.current === mine &&
-					reason?.message === "count-changed" &&
+					callableReason(reason) === "count-changed" &&
 					reason.details
 				)
 					setState({
@@ -111,11 +118,5 @@ function failure<T>(
 	step: "count" | "run",
 ): CountedAction<T> {
 	if (!isOnline()) return { status: "offline" };
-	return {
-		status: "failed",
-		reason:
-			reason?.code === "functions/failed-precondition" && reason.message
-				? reason.message
-				: step,
-	};
+	return { status: "failed", reason: callableReason(reason) || step };
 }

@@ -4,6 +4,7 @@ import { clearIndexedDbPersistence } from "firebase/firestore";
 import { deleteAccount, resumeAccountDeletion } from "@/data/account";
 import { clearDeviceData } from "@/data/device-data.web";
 import { accountDeletionKeyPrefix } from "@/models/account-deletion";
+import { callableError } from "@/tests/support/callable-error";
 
 jest.mock("@/config/firebase", () => ({ auth: {}, db: {}, functions: {} }));
 jest.mock("firebase/auth", () => ({ signOut: jest.fn() }));
@@ -156,6 +157,21 @@ it.each(["full", "blocked"])(
 	},
 );
 
+it.each(["blocked", "recent-login", "count-changed"])(
+	"drops its fresh receipt when the server refuses with %s",
+	async (reason) => {
+		Object.defineProperty(globalThis, "indexedDB", {
+			configurable: true,
+			value: { open: unavailableIndexedDB },
+		});
+		const failure = callableError("failed-precondition", reason);
+		mockCall.mockRejectedValueOnce(failure);
+
+		await expect(deleteAccount(false, uid, plan)).rejects.toBe(failure);
+		expect(mockStorage.has(deletionKey)).toBe(false);
+	},
+);
+
 it("preserves the server error when cancelling a receipt fails", async () => {
 	Object.defineProperty(globalThis, "indexedDB", {
 		configurable: true,
@@ -164,9 +180,7 @@ it("preserves the server error when cancelling a receipt fails", async () => {
 	jest.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
 		throw new DOMException("localStorage is blocked", "SecurityError");
 	});
-	const failure = Object.assign(new Error("recent-login"), {
-		code: "functions/failed-precondition",
-	});
+	const failure = callableError("failed-precondition", "recent-login");
 	mockCall.mockRejectedValueOnce(failure);
 
 	await expect(deleteAccount(false, uid, plan)).rejects.toBe(failure);

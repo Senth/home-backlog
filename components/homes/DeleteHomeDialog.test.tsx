@@ -16,6 +16,7 @@ import {
 	hasLeft,
 } from "@/data/homes";
 import type { Home } from "@/models/home";
+import { callableError } from "@/tests/support/callable-error";
 import { lightTheme } from "@/theme";
 
 jest.mock("react-i18next", () => ({
@@ -40,6 +41,7 @@ jest.mock("@/data/homes", () => ({
 let mockOnline = true;
 jest.mock("@/hooks/use-online-status", () => ({
 	isOnline: () => mockOnline,
+	useOnlineStatus: () => mockOnline,
 }));
 const mockRemoveHome = jest.fn();
 jest.mock("@/contexts/UploadQueueContext", () => ({
@@ -69,9 +71,8 @@ const huset: Home = {
 };
 const alone: Home = { ...huset, members: { me: "owner" } };
 
-async function openDialog(home: Home, contents: HomeContents) {
-	count.mockResolvedValue(contents);
-	await render(
+function deleteDialog(home: Home) {
+	return (
 		<Provider theme={lightTheme}>
 			<DeleteHomeDialog
 				visible
@@ -80,8 +81,13 @@ async function openDialog(home: Home, contents: HomeContents) {
 				home={home}
 				myUid="me"
 			/>
-		</Provider>,
+		</Provider>
 	);
+}
+
+async function openDialog(home: Home, contents: HomeContents) {
+	count.mockResolvedValue(contents);
+	await render(deleteDialog(home));
 	return within(screen.getByTestId(testID));
 }
 
@@ -193,9 +199,7 @@ it("deletes on a matching name typed with other capitals and spaces", async () =
 });
 
 it("keeps the dialog open when the delete fails, and tries again", async () => {
-	remove.mockRejectedValueOnce(
-		Object.assign(new Error("internal"), { code: "functions/internal" }),
-	);
+	remove.mockRejectedValueOnce(callableError("internal", "internal"));
 	const dialog = await openDialog(huset, { cards: 1, places: 0, files: 0 });
 
 	await typeName(dialog, "Huset");
@@ -209,9 +213,10 @@ it("keeps the dialog open when the delete fails, and tries again", async () => {
 
 it("keeps the dialog open with the new numbers when they changed, and deletes on confirming those", async () => {
 	remove.mockRejectedValueOnce(
-		Object.assign(new Error("count-changed"), {
-			code: "functions/failed-precondition",
-			details: { cards: 2, places: 1, files: 0 },
+		callableError("failed-precondition", "count-changed", {
+			cards: 2,
+			places: 1,
+			files: 0,
 		}),
 	);
 	const dialog = await openDialog(alone, { cards: 1, places: 0, files: 0 });
@@ -233,9 +238,7 @@ it("keeps the dialog open with the new numbers when they changed, and deletes on
 
 it("fails a refused delete while the home is still there for this admin", async () => {
 	remove.mockRejectedValueOnce(
-		Object.assign(new Error("Only an admin can delete a home."), {
-			code: "functions/permission-denied",
-		}),
+		callableError("permission-denied", "Only an admin can delete a home."),
 	);
 	left.mockResolvedValueOnce("member");
 	const onDone = jest.fn();
@@ -261,9 +264,7 @@ it("fails a refused delete while the home is still there for this admin", async 
 	expect(onDone).not.toHaveBeenCalled();
 
 	remove.mockRejectedValueOnce(
-		Object.assign(new Error("Only an admin can delete a home."), {
-			code: "functions/permission-denied",
-		}),
+		callableError("permission-denied", "Only an admin can delete a home."),
 	);
 	left.mockResolvedValueOnce("unreadable");
 	await fireEvent.press(dialog.getByRole("button", { name: "common.retry" }));
@@ -277,6 +278,20 @@ it("says it needs a connection when offline", async () => {
 
 	expect(dialog.getByText("manageHome.deleteOffline")).toBeOnTheScreen();
 	expect(count).not.toHaveBeenCalled();
+});
+
+it("drops the offline message and counts when the connection comes back", async () => {
+	mockOnline = false;
+	const dialog = await openDialog(alone, { cards: 3, places: 0, files: 0 });
+	expect(dialog.getByRole("button", { name: "common.retry" })).toBeEnabled();
+
+	mockOnline = true;
+	await screen.rerender(deleteDialog(alone));
+
+	expect(await dialog.findByText("manageHome.deleteCards:3")).toBeOnTheScreen();
+	expect(dialog.queryByText("manageHome.deleteOffline")).toBeNull();
+	expect(dialog.queryByRole("button", { name: "common.retry" })).toBeNull();
+	expect(deleteButton(dialog)).toBeDisabled();
 });
 
 function dangerZone(home: Home) {
@@ -321,9 +336,7 @@ it("clears this home's uploads and goes to the home list after deleting", async 
 it("goes to the home list but keeps this home's uploads when a refused delete leaves it unreadable", async () => {
 	count.mockResolvedValue({ cards: 0, places: 0, files: 0 });
 	remove.mockRejectedValueOnce(
-		Object.assign(new Error("Only an admin can delete a home."), {
-			code: "functions/permission-denied",
-		}),
+		callableError("permission-denied", "Only an admin can delete a home."),
 	);
 	left.mockResolvedValueOnce("unreadable");
 	await render(dangerZone(huset));

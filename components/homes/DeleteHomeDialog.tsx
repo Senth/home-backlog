@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewInstance } from "react-native";
 import { Text, TextInput } from "react-native-paper";
@@ -32,6 +32,14 @@ export function DeleteHomeDialog({
 	const { t, i18n } = useTranslation();
 	const theme = useAppTheme();
 	const [typed, setTyped] = useState("");
+	const field = useRef<ViewInstance | null>(null);
+	const focused = useRef(false);
+	const keepFieldInView = () => {
+		if (focused.current)
+			(field.current as unknown as HTMLElement | null)?.scrollIntoView?.({
+				block: "nearest",
+			});
+	};
 	const { state, confirm, retry } = useCountedAction({
 		visible,
 		count: () => countHomeContents(home.id),
@@ -97,7 +105,7 @@ export function DeleteHomeDialog({
 			testID="delete-home-dialog"
 			returnFocusTo={returnFocusTo}
 		>
-			<View style={{ gap: space.md }}>
+			<View style={{ gap: space.md }} onLayout={keepFieldInView}>
 				{state.status === "counting" ? (
 					<CountingLine label={t("manageHome.deleteCounting")} />
 				) : null}
@@ -140,16 +148,25 @@ export function DeleteHomeDialog({
 					<Text variant="bodyMedium">{t("members.countChanged")}</Text>
 				) : null}
 				<Text variant="bodyMedium">{t("manageHome.deleteUndo")}</Text>
-				<TextInput
-					mode="outlined"
-					label={fieldLabel}
-					accessibilityLabel={fieldLabel}
-					value={typed}
-					onChangeText={setTyped}
-					autoCapitalize="none"
-					autoCorrect={false}
-					autoComplete="off"
-				/>
+				<View ref={field}>
+					<TextInput
+						mode="outlined"
+						label={fieldLabel}
+						accessibilityLabel={fieldLabel}
+						value={typed}
+						onChangeText={setTyped}
+						onFocus={() => {
+							focused.current = true;
+							keepFieldInView();
+						}}
+						onBlur={() => {
+							focused.current = false;
+						}}
+						autoCapitalize="none"
+						autoCorrect={false}
+						autoComplete="off"
+					/>
+				</View>
 			</View>
 		</ConfirmDialog>
 	);

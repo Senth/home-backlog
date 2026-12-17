@@ -11,6 +11,7 @@ import {
 	type AccountDeletionPlan,
 	accountDeletionKeyPrefix,
 } from "@/models/account-deletion";
+import { callableReason } from "@/utils/callable-reason";
 
 export function deleteAccount(dryRun: true): Promise<AccountDeletionPlan>;
 export function deleteAccount(
@@ -51,12 +52,10 @@ export async function deleteAccount(
 			return (await call({ dryRun, uid, expected, deletionReceipt: receipt }))
 				.data;
 		} catch (reason) {
-			const failure = reason as { code?: string; message?: string };
 			if (
 				fresh &&
-				failure.code === "functions/failed-precondition" &&
 				["blocked", "recent-login", "count-changed"].includes(
-					failure.message ?? "",
+					callableReason(reason) ?? "",
 				)
 			) {
 				await cancelAccountDeletion(uid, receipt).catch(() => {});

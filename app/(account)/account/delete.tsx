@@ -23,6 +23,7 @@ import {
 import { formatElapsed } from "@/models/relative-time";
 import { useAppTheme } from "@/theme";
 import { contentWidth, icon, space, touchTarget } from "@/theme/tokens";
+import { callableReason } from "@/utils/callable-reason";
 
 export default function DeleteAccount() {
 	const { t, i18n } = useTranslation();
@@ -95,17 +96,14 @@ export default function DeleteAccount() {
 		try {
 			await deleteAccount(false, user.uid, plan);
 		} catch (reason) {
-			const failure = reason as {
-				code?: string;
-				message?: string;
-				details?: unknown;
-			};
-			if (failure.message === "recent-login") setAuthTime(null);
-			else if (failure.message === "count-changed" && failure.details) {
-				setPlan(failure.details as AccountDeletionPlan);
+			const refusal = callableReason(reason);
+			const details = (reason as { details?: unknown }).details;
+			if (refusal === "recent-login") setAuthTime(null);
+			else if (refusal === "count-changed" && details) {
+				setPlan(details as AccountDeletionPlan);
 				setError("members.countChanged");
 			} else setError(isOnline() ? "error.saveFailed" : "error.offline");
-			if (failure.message === "blocked") setAttempt((value) => value + 1);
+			if (refusal === "blocked") setAttempt((value) => value + 1);
 			setConfirm(false);
 			setDeleting(false);
 			busy.current = false;
