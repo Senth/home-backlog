@@ -17,6 +17,13 @@ function homeAt(homeId: string) {
 	const path = `homes/${homeId}`;
 	return {
 		path,
+		collection: (name: string) => ({
+			doc: (id: string) => ({
+				get: async () => ({
+					get: (field: string) => store.get(`${path}/${name}/${id}`)?.[field],
+				}),
+			}),
+		}),
 		get: async () => ({
 			exists: store.has(path),
 			data: () => store.get(path),
@@ -80,7 +87,8 @@ const { counterUpdate, homeIdOf, onObjectDeleted, onObjectFinalized } =
 	await import("./on-object-written.js");
 
 const HOME = "home-1";
-const PATH = `homes/${HOME}/nodes/node-1/att-1.jpg`;
+const PATH = `homes/${HOME}/nodes/node-1/att-1`;
+const THUMB = `${PATH}_thumb.jpg`;
 
 function documentHome(fields: Record<string, unknown>): void {
 	store.set(`homes/${HOME}`, fields);
@@ -99,6 +107,8 @@ function event(data: {
 
 beforeEach(() => {
 	store.clear();
+	deleteObject.mockClear();
+	file.mockClear();
 });
 
 describe("the path parser", () => {
@@ -175,6 +185,52 @@ describe("the finalize handler", () => {
 
 		expect(file).toHaveBeenCalledWith(PATH);
 		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
+	});
+
+	it.each([
+		["original", PATH],
+		["thumbnail", THUMB],
+	])(
+		"keeps a leaver's %s that a surviving card still lists",
+		async (_kind, name) => {
+			documentHome({ name: "Home", members: { uidB: "owner" } });
+			store.set(`homes/${HOME}/nodes/node-1`, {
+				attachments: [null, { id: "att-1" }],
+			});
+
+			await onObjectFinalized(
+				event({ name, size: 1024, metadata: { uploadedBy: "uidA" } }),
+			);
+
+			expect(deleteObject).not.toHaveBeenCalled();
+			expect(store.get(`homes/${HOME}`)?.attachmentBytes).toBe(1024);
+		},
+	);
+
+	it("deletes a leaver's thumbnail whose card lists only other attachments", async () => {
+		documentHome({ name: "Home", members: { uidB: "owner" } });
+		store.set(`homes/${HOME}/nodes/node-1`, {
+			attachments: [{ id: "att-2" }],
+		});
+
+		await onObjectFinalized(
+			event({ name: THUMB, size: 1024, metadata: { uploadedBy: "uidA" } }),
+		);
+
+		expect(file).toHaveBeenCalledWith(THUMB);
+		expect(deleteObject).toHaveBeenCalledWith({ ignoreNotFound: true });
+	});
+
+	it("never deletes an object whose name has no attachment id", async () => {
+		await onObjectFinalized(
+			event({
+				name: `homes/${HOME}/nodes/node-1/_thumb.jpg`,
+				size: 1024,
+				metadata: { uploadedBy: "uidA" },
+			}),
+		);
+
+		expect(deleteObject).not.toHaveBeenCalled();
 	});
 
 	it("ignores a path outside the attachment shape without throwing", async () => {

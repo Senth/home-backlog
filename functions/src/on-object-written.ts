@@ -5,7 +5,8 @@ import {
 	onObjectDeleted as onObjectDeletedTrigger,
 	onObjectFinalized as onObjectFinalizedTrigger,
 } from "firebase-functions/v2/storage";
-import { db, homesCollection } from "./firestore.js";
+import { db, homesCollection, nodesCollection } from "./firestore.js";
+import { attachmentIds } from "./home-cascade.js";
 import { bucket, region } from "./options.js";
 
 /**
@@ -29,10 +30,9 @@ import { bucket, region } from "./options.js";
  * the counters rather than throwing, because phase 3's cleanup cascade
  * deletes whole prefixes at once and the events arrive unordered.
  *
- * An object that finalizes after its uploader left, or after its home was
- * deleted, is deleted too: an upload that started before the claim can land
- * behind the sweep, and nobody can list it any more. Its delete event moves
- * the counters back.
+ * An object that finalizes after its home was deleted, or after its uploader
+ * left while its card lists no such attachment, landed behind the sweep and is
+ * deleted; its delete event moves the counters back.
  */
 
 /** The homeId of an object under `homes/{homeId}/nodes/{nodeId}/{file}`, or `null`. */
@@ -85,15 +85,27 @@ export const onObjectFinalized = onObjectFinalizedTrigger(
 			Number(event.data?.size ?? 0),
 			uploadedBy,
 		);
-		if (
-			!home ||
-			(uploadedBy !== undefined &&
-				!Object.hasOwn(home.members ?? {}, uploadedBy))
-		)
-			await getStorage()
-				.bucket(bucket)
-				.file(event.data.name)
-				.delete({ ignoreNotFound: true });
+		const [, , , nodeId, file] = event.data.name.split("/");
+		const attachmentId = file.replace(/_thumb\.jpg$/, "");
+		if (!nodeId || !attachmentId) return;
+		if (home) {
+			if (
+				uploadedBy === undefined ||
+				Object.hasOwn(home.members ?? {}, uploadedBy)
+			)
+				return;
+			const node = await db
+				.collection(homesCollection)
+				.doc(homeId)
+				.collection(nodesCollection)
+				.doc(nodeId)
+				.get();
+			if (attachmentIds(node.get("attachments")).includes(attachmentId)) return;
+		}
+		await getStorage()
+			.bucket(bucket)
+			.file(event.data.name)
+			.delete({ ignoreNotFound: true });
 	},
 );
 
