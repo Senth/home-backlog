@@ -117,6 +117,20 @@ export const accountDeletionPathManifest = [
 	},
 ] as const;
 
+export function deletedOnLeave(
+	node: { visibility: string; participantIds: readonly string[] },
+	departing: ReadonlySet<string>,
+	members: Readonly<Record<string, unknown>>,
+): boolean {
+	return (
+		node.visibility === "private" &&
+		node.participantIds.some((uid) => departing.has(uid)) &&
+		!node.participantIds.some(
+			(uid) => !departing.has(uid) && Object.hasOwn(members, uid),
+		)
+	);
+}
+
 export function planAccountDeletion(snapshot: AccountDeletionSnapshot) {
 	return {
 		homes: snapshot.homes.map((home) => {
@@ -137,11 +151,8 @@ export function planAccountDeletion(snapshot: AccountDeletionSnapshot) {
 				otherMembers: others.map(
 					(uid) => home.memberProfiles[uid]?.displayName || uid,
 				),
-				privateCardsDeleted: home.nodes.filter(
-					(node) =>
-						node.visibility === "private" &&
-						node.participantIds.length === 1 &&
-						node.participantIds[0] === snapshot.uid,
+				privateCardsDeleted: home.nodes.filter((node) =>
+					deletedOnLeave(node, new Set([snapshot.uid]), home.members),
 				).length,
 			};
 		}),
