@@ -1,13 +1,31 @@
+import { AggregateField } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { db, homesCollection } from "./firestore.js";
+import {
+	db,
+	homesCollection,
+	locationsCollection,
+	nodesCollection,
+} from "./firestore.js";
 import {
 	claimActive,
 	deleteHomeTree,
 	deletionClaim,
-	isSoleOwner,
 	releaseDeletionClaim,
 } from "./home-cascade.js";
 import { region } from "./options.js";
+
+function sameHomeName(typed: string, name: string): boolean {
+	const fold = (value: string) => value.normalize("NFC").trim().toLowerCase();
+	return fold(typed) === fold(name);
+}
+
+function authorize(members: Record<string, unknown> | undefined, uid: string) {
+	if (members?.[uid] !== "owner")
+		throw new HttpsError(
+			"permission-denied",
+			"Only an admin can delete a home.",
+		);
+}
 
 export const deleteHome = onCall(
 	{ region, timeoutSeconds: 540 },
@@ -20,24 +38,48 @@ export const deleteHome = onCall(
 			);
 		}
 
-		const homeId = (request.data as { homeId?: unknown } | null)?.homeId;
-		if (typeof homeId !== "string" || !homeId || homeId.includes("/")) {
-			throw new HttpsError("invalid-argument", "A home ID is required.");
+		const input = request.data as {
+			homeId?: unknown;
+			dryRun?: unknown;
+			name?: unknown;
+		} | null;
+		const homeId = input?.homeId;
+		const dryRun = input?.dryRun;
+		const name = input?.name;
+		if (
+			typeof homeId !== "string" ||
+			!homeId ||
+			homeId.includes("/") ||
+			typeof dryRun !== "boolean" ||
+			(!dryRun && typeof name !== "string")
+		) {
+			throw new HttpsError("invalid-argument", "Invalid home deletion.");
 		}
 
 		const ref = db.collection(homesCollection).doc(homeId);
+		if (dryRun) {
+			authorize((await ref.get()).get("members"), uid);
+			const nodes = ref.collection(nodesCollection);
+			const [cards, places, files] = await Promise.all([
+				nodes.count().get(),
+				ref.collection(locationsCollection).count().get(),
+				nodes.aggregate({ sum: AggregateField.sum("attachmentCount") }).get(),
+			]);
+			return {
+				cards: cards.data().count,
+				places: places.data().count,
+				files: files.data().sum,
+			};
+		}
+
 		const claim = deletionClaim();
 		await db.runTransaction(async (transaction) => {
 			const home = await transaction.get(ref);
-			if (
-				!isSoleOwner(home.data()?.members ?? {}, uid) ||
-				claimActive(home.get("deletionClaim"))
-			) {
-				throw new HttpsError(
-					"failed-precondition",
-					"Only the home's sole member and owner can delete it.",
-				);
-			}
+			authorize(home.get("members"), uid);
+			if (claimActive(home.get("deletionClaim")))
+				throw new HttpsError("failed-precondition", "blocked");
+			if (!sameHomeName(name as string, home.get("name") ?? ""))
+				throw new HttpsError("failed-precondition", "name-mismatch");
 			transaction.update(ref, { deletionClaim: claim });
 		});
 

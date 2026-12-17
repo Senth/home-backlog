@@ -6,10 +6,24 @@ let claim: unknown;
 const remove = jest.fn();
 const homeRef = {
 	get: async () => ({
-		data: () => (members ? { members } : undefined),
-		get: () => claim,
+		get: (field: string) =>
+			(
+				({
+					members,
+					name: members && "Sjöstugan",
+					deletionClaim: claim,
+				}) as Record<string, unknown>
+			)[field],
 	}),
 	listCollections: async () => [childCollection],
+	collection: (name: string) => ({
+		count: () => ({
+			get: async () => ({ data: () => ({ count: name === "nodes" ? 7 : 4 }) }),
+		}),
+		aggregate: () => ({
+			get: async () => ({ data: () => ({ sum: name === "nodes" ? 3 : 0 }) }),
+		}),
+	}),
 };
 function child(
 	id: string,
@@ -103,10 +117,12 @@ jest.unstable_mockModule("./firestore.js", () => ({
 		},
 	},
 	homesCollection: "homes",
+	nodesCollection: "nodes",
+	locationsCollection: "locations",
 	maxBatchWrites: 500,
 }));
 
-const { deleteHomeTree, isSoleOwner } = await import("./home-cascade.js");
+const { deleteHomeTree } = await import("./home-cascade.js");
 const { deleteHome } = await import("./delete-home.js");
 
 beforeEach(() => {
@@ -119,19 +135,6 @@ beforeEach(() => {
 	children = [childRef];
 	committed = [];
 	attempted = [];
-});
-
-describe("isSoleOwner", () => {
-	it.each([
-		[{ owner: "owner" }, "owner", true],
-		[{ owner: "owner", member: "member" }, "owner", false],
-		[{ owner: "owner", other: "owner" }, "owner", false],
-		[{ member: "member" }, "member", false],
-		[{ owner: "owner" }, "outsider", false],
-		[{}, "owner", false],
-	] as const)("checks %j for %s", (membership, uid, expected) => {
-		expect(isSoleOwner(membership, uid)).toBe(expected);
-	});
 });
 
 describe("deleteHomeTree", () => {
@@ -284,7 +287,7 @@ describe("deleteHomeTree", () => {
 		});
 		await expect(
 			deleteHome.run({
-				data: { homeId: "home-1" },
+				data: { homeId: "home-1", dryRun: false, name: "Sjöstugan" },
 				auth: { uid: "owner", token: {} },
 			} as Parameters<typeof deleteHome.run>[0]),
 		).rejects.toThrow("descendant failed");
@@ -304,58 +307,125 @@ describe("deleteHome callable", () => {
 			auth: uid ? { uid, token: {} } : undefined,
 		} as Parameters<typeof deleteHome.run>[0]);
 	}
+	const real = (name = "Sjöstugan") => ({
+		homeId: "home-1",
+		dryRun: false,
+		name,
+	});
 
 	it("requires authentication before reading or deleting anything", async () => {
-		await expect(call({ homeId: "home-1" }, null)).rejects.toMatchObject({
+		await expect(call(real(), null)).rejects.toMatchObject({
 			code: "unauthenticated",
 		});
 		expect(collection).not.toHaveBeenCalled();
 		expect(remove).not.toHaveBeenCalled();
 	});
 
-	it.each([null, {}, { homeId: 1 }, { homeId: "" }, { homeId: "a/b/c" }])(
-		"rejects invalid input %j without accessing Firestore",
-		async (data) => {
-			await expect(call(data)).rejects.toMatchObject({
-				code: "invalid-argument",
-			});
-			expect(collection).not.toHaveBeenCalled();
-			expect(remove).not.toHaveBeenCalled();
-		},
-	);
-
-	it.each(["member", "outsider"])("refuses a non-owner %s", async (uid) => {
-		members = { owner: "owner", member: "member" };
-
-		await expect(call({ homeId: "home-1" }, uid)).rejects.toMatchObject({
-			code: "failed-precondition",
+	it.each([
+		null,
+		{},
+		{ homeId: 1, dryRun: true },
+		{ homeId: "", dryRun: true },
+		{ homeId: "a/b/c", dryRun: true },
+		{ homeId: "home-1" },
+		{ homeId: "home-1", dryRun: "false", name: "Sjöstugan" },
+		{ homeId: "home-1", dryRun: false },
+		{ homeId: "home-1", dryRun: false, name: 1 },
+	])("rejects invalid input %j without accessing Firestore", async (data) => {
+		await expect(call(data)).rejects.toMatchObject({
+			code: "invalid-argument",
 		});
+		expect(collection).not.toHaveBeenCalled();
 		expect(remove).not.toHaveBeenCalled();
 	});
 
-	it("refuses an owner while another member remains", async () => {
+	it("counts every card, place and file for an admin", async () => {
 		members = { owner: "owner", member: "member" };
 
-		await expect(call({ homeId: "home-1" })).rejects.toMatchObject({
-			code: "failed-precondition",
+		await expect(call({ homeId: "home-1", dryRun: true })).resolves.toEqual({
+			cards: 7,
+			places: 4,
+			files: 3,
 		});
+		expect(claim).toBeUndefined();
+		expect(remove).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["member", true],
+		["member", false],
+		["outsider", true],
+		["outsider", false],
+	])("refuses %s with dryRun %s", async (uid, dryRun) => {
+		members = { owner: "owner", member: "member" };
+
+		await expect(call({ ...real(), dryRun }, uid)).rejects.toMatchObject({
+			code: "permission-denied",
+		});
+		expect(claim).toBeUndefined();
 		expect(remove).not.toHaveBeenCalled();
 	});
 
 	it("does not delete a missing home", async () => {
 		members = undefined;
 
-		await expect(call({ homeId: "home-1" })).rejects.toMatchObject({
-			code: "failed-precondition",
+		await expect(call(real())).rejects.toMatchObject({
+			code: "permission-denied",
 		});
 		expect(remove).not.toHaveBeenCalled();
 	});
 
-	it("lets the sole owner delete the home tree", async () => {
-		await call({ homeId: "home-1" });
+	it.each([
+		{ owner: "owner" },
+		{ owner: "owner", anna: "member", bo: "member" },
+		{ owner: "owner", anna: "owner" },
+	])("lets an admin delete the home tree with members %j", async (current) => {
+		members = current;
+
+		await call(real());
 
 		expect(doc).toHaveBeenCalledWith("home-1");
 		expect(remove).toHaveBeenCalledTimes(2);
 		expect(remove).toHaveBeenCalledWith(homeRef);
+	});
+
+	it("matches the name ignoring capitals and outer spaces", async () => {
+		await call(real("  sJÖSTUGAN \t"));
+
+		expect(remove).toHaveBeenCalledWith(homeRef);
+	});
+
+	it("matches a name typed in another Unicode form", async () => {
+		members = { owner: "owner" };
+		await call(real("Sjöstugan".normalize("NFD")));
+
+		expect(remove).toHaveBeenCalledWith(homeRef);
+	});
+
+	it.each(["Sjöstuga", "Sjö stugan", "Sjostugan", ""])(
+		"refuses the mismatched name %j and keeps the home",
+		async (name) => {
+			await expect(call(real(name))).rejects.toMatchObject({
+				code: "failed-precondition",
+				message: "name-mismatch",
+			});
+			expect(claim).toBeUndefined();
+			expect(remove).not.toHaveBeenCalled();
+		},
+	);
+
+	it("refuses while another claim is active and leaves it in place", async () => {
+		const active = {
+			id: "other",
+			expiresAt: Timestamp.fromMillis(Date.now() + 600_000),
+		};
+		claim = active;
+
+		await expect(call(real())).rejects.toMatchObject({
+			code: "failed-precondition",
+			message: "blocked",
+		});
+		expect(claim).toBe(active);
+		expect(remove).not.toHaveBeenCalled();
 	});
 });

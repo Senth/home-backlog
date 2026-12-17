@@ -68,9 +68,9 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 				data: { dryRun: false },
 				auth: { uid: caller, token: { auth_time: Date.now() / 1000 } },
 			} as Parameters<typeof deleteAccount.run>[0]);
-		const removeHome = () =>
+		const removeHome = (data: Record<string, unknown> = {}) =>
 			deleteHome.run({
-				data: { homeId: home.id },
+				data: { homeId: home.id, dryRun: false, name: "Cascade test", ...data },
 				auth: { uid, token: {} },
 			} as Parameters<typeof deleteHome.run>[0]);
 
@@ -591,6 +591,25 @@ const enabled = process.env.CASCADE_EMULATOR_TESTS === "1";
 			});
 			expect(await response.text()).not.toContain("PERMISSION_DENIED");
 			expect(response.status).toBe(200);
+		});
+
+		it("lets an admin delete a home shared by three members", async () => {
+			await seedThird();
+			await nodes.doc("attached").set(node({ attachmentCount: 2 }));
+			await home.collection("locations").doc("place").set({ title: "Hall" });
+			await expect(removeHome({ dryRun: true })).resolves.toEqual({
+				cards: 5,
+				places: 1,
+				files: 2,
+			});
+			await expect(removeHome({ name: "Cascade" })).rejects.toMatchObject({
+				code: "failed-precondition",
+				message: "name-mismatch",
+			});
+			expect((await nodes.doc("own").get()).exists).toBe(true);
+			await removeHome({ name: " cascade TEST " });
+			expect((await home.get()).exists).toBe(false);
+			expect(await home.listCollections()).toEqual([]);
 		});
 
 		it("retains the home when descendant deletion fails and retries the callable", async () => {

@@ -45,13 +45,6 @@ export async function releaseDeletionClaim(
 	});
 }
 
-export function isSoleOwner(
-	members: Record<string, unknown>,
-	uid: string,
-): boolean {
-	return Object.keys(members).length === 1 && members[uid] === "owner";
-}
-
 export async function deleteHomeTree(
 	homeId: string,
 	claimId: string,
