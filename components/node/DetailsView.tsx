@@ -69,12 +69,7 @@ import { goBack } from "@/utils/navigation";
 
 /** The field editor a row has open. Its sheet mounts only while open. */
 type Editor =
-	| "priority"
-	| "effort"
-	| "due"
-	| "participants"
-	| "assignees"
-	| "visibility";
+	"priority" | "effort" | "due" | "participants" | "assignees" | "visibility";
 
 /**
  * One row a field (#237).

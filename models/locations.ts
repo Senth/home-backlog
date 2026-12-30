@@ -148,8 +148,7 @@ export function compareLocations(a: Location, b: Location): number {
 
 /** Why a typed place name cannot be saved, as the key that says so (#205). */
 export type LocationTitleError =
-	| "locations.titleRequired"
-	| "locations.titleTooLong";
+	"locations.titleRequired" | "locations.titleTooLong";
 
 /**
  * The one validation a place name has, checked here rather than in the dialog

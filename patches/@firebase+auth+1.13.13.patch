@@ -1,8 +1,8 @@
-diff --git a/node_modules/@firebase/auth/dist/browser-cjs/index-DOvdZQDO.js b/node_modules/@firebase/auth/dist/browser-cjs/index-DOvdZQDO.js
-index 699d8fc..02fceb2 100644
---- a/node_modules/@firebase/auth/dist/browser-cjs/index-DOvdZQDO.js
-+++ b/node_modules/@firebase/auth/dist/browser-cjs/index-DOvdZQDO.js
-@@ -2834,7 +2834,7 @@ class AuthImpl {
+diff --git a/node_modules/@firebase/auth/dist/browser-cjs/index-Cqdw83_r.js b/node_modules/@firebase/auth/dist/browser-cjs/index-Cqdw83_r.js
+index dcfebf2..1a1c342 100644
+--- a/node_modules/@firebase/auth/dist/browser-cjs/index-Cqdw83_r.js
++++ b/node_modules/@firebase/auth/dist/browser-cjs/index-Cqdw83_r.js
+@@ -3002,7 +3002,7 @@ class AuthImpl {
          if (!futureCurrentUser) {
              return this.directlySetCurrentUser(null);
          }
@@ -11,10 +11,10 @@ index 699d8fc..02fceb2 100644
              // This isn't a redirect link operation, we can reload and bail.
              // First though, ensure that we check the middleware is happy.
              if (needsTocheckMiddleware) {
-@@ -2896,17 +2896,30 @@ class AuthImpl {
+@@ -3066,28 +3066,32 @@ class AuthImpl {
          return result;
      }
-     async reloadAndSetCurrentUserOrClear(user) {
+     async reloadAndSetCurrentUserOrClear(user, persistedUserJson = null) {
 -        try {
 -            await _reloadWithoutSaving(user);
 -        }
@@ -23,13 +23,25 @@ index 699d8fc..02fceb2 100644
 -                // Something's wrong with the user's token. Log them out and remove
 -                // them from storage
 -                return this.directlySetCurrentUser(null);
-+        await this.directlySetCurrentUser(user);
-+        _reloadWithoutSaving(user).then(() => this.queue(async () => {
-+            if (!this._deleted && this.currentUser === user) {
-+                await this.directlySetCurrentUser(user);
-             }
+-            }
 -        }
--        return this.directlySetCurrentUser(user);
+-        const fromStorage = persistedUserJson !== null;
+-        const unchanged = fromStorage && JSON.stringify(user.toJSON()) === persistedUserJson;
+-        if (!fromStorage || unchanged) {
+-            return this.directlySetCurrentUser(user, 
+-            /* persistBeforeUpdatingState */ false, 
+-            /* skipPersistence */ unchanged);
+-        }
+-        // Update memory first so a failed write still leaves the user signed in.
+         await this.directlySetCurrentUser(user, 
+         /* persistBeforeUpdatingState */ false, 
+-        /* skipPersistence */ true);
+-        return this.directlyPersistUserIfSameUid(user);
++        /* skipPersistence */ persistedUserJson !== null);
++        _reloadWithoutSaving(user).then(() => this.queue(async () => {
++            if (JSON.stringify(user.toJSON()) !== persistedUserJson) {
++                await this.directlyPersistUserIfSameUid(user);
++            }
 +        }), e => {
 +            if (!_isUserInvalidated(e)) {
 +                return;
@@ -52,7 +64,7 @@ index 699d8fc..02fceb2 100644
      }
      useDeviceLanguage() {
          this.languageCode = _getUserLanguage();
-@@ -10171,7 +10184,7 @@ async function _reauthenticateWithRedirect(user, provider, resolver) {
+@@ -10739,7 +10743,7 @@ async function _reauthenticateWithRedirect(user, provider, resolver) {
      // Allow the resolver to error before persisting the redirect user
      const resolverInternal = _withDefaultResolver(userInternal.auth, resolver);
      await _setPendingRedirectStatus(resolverInternal, userInternal.auth);
@@ -61,7 +73,7 @@ index 699d8fc..02fceb2 100644
      return resolverInternal._openRedirect(userInternal.auth, provider, "reauthViaRedirect" /* AuthEventType.REAUTH_VIA_REDIRECT */, eventId);
  }
  /**
-@@ -10219,7 +10232,7 @@ async function _linkWithRedirect(user, provider, resolver) {
+@@ -10787,7 +10791,7 @@ async function _linkWithRedirect(user, provider, resolver) {
      const resolverInternal = _withDefaultResolver(userInternal.auth, resolver);
      await _assertLinkedStatus(false, userInternal, provider.providerId);
      await _setPendingRedirectStatus(resolverInternal, userInternal.auth);
@@ -70,7 +82,7 @@ index 699d8fc..02fceb2 100644
      return resolverInternal._openRedirect(userInternal.auth, provider, "linkViaRedirect" /* AuthEventType.LINK_VIA_REDIRECT */, eventId);
  }
  /**
-@@ -10282,10 +10295,10 @@ async function _getRedirectResult(auth, resolverExtern, bypassAuthState = false)
+@@ -10850,10 +10854,10 @@ async function _getRedirectResult(auth, resolverExtern, bypassAuthState = false)
      }
      return result;
  }
@@ -83,11 +95,11 @@ index 699d8fc..02fceb2 100644
      await user.auth._persistUserIfCurrent(user);
      return eventId;
  }
-diff --git a/node_modules/@firebase/auth/dist/esm/index-CI-XZ6Oy.js b/node_modules/@firebase/auth/dist/esm/index-CI-XZ6Oy.js
-index 8ae782c..3cb12dd 100644
---- a/node_modules/@firebase/auth/dist/esm/index-CI-XZ6Oy.js
-+++ b/node_modules/@firebase/auth/dist/esm/index-CI-XZ6Oy.js
-@@ -2832,7 +2832,7 @@ class AuthImpl {
+diff --git a/node_modules/@firebase/auth/dist/esm/index-C5ZymWcx.js b/node_modules/@firebase/auth/dist/esm/index-C5ZymWcx.js
+index 7b24e79..5788794 100644
+--- a/node_modules/@firebase/auth/dist/esm/index-C5ZymWcx.js
++++ b/node_modules/@firebase/auth/dist/esm/index-C5ZymWcx.js
+@@ -3000,7 +3000,7 @@ class AuthImpl {
          if (!futureCurrentUser) {
              return this.directlySetCurrentUser(null);
          }
@@ -96,10 +108,10 @@ index 8ae782c..3cb12dd 100644
              // This isn't a redirect link operation, we can reload and bail.
              // First though, ensure that we check the middleware is happy.
              if (needsTocheckMiddleware) {
-@@ -2894,17 +2894,30 @@ class AuthImpl {
+@@ -3064,28 +3064,32 @@ class AuthImpl {
          return result;
      }
-     async reloadAndSetCurrentUserOrClear(user) {
+     async reloadAndSetCurrentUserOrClear(user, persistedUserJson = null) {
 -        try {
 -            await _reloadWithoutSaving(user);
 -        }
@@ -108,13 +120,25 @@ index 8ae782c..3cb12dd 100644
 -                // Something's wrong with the user's token. Log them out and remove
 -                // them from storage
 -                return this.directlySetCurrentUser(null);
-+        await this.directlySetCurrentUser(user);
-+        _reloadWithoutSaving(user).then(() => this.queue(async () => {
-+            if (!this._deleted && this.currentUser === user) {
-+                await this.directlySetCurrentUser(user);
-             }
+-            }
 -        }
--        return this.directlySetCurrentUser(user);
+-        const fromStorage = persistedUserJson !== null;
+-        const unchanged = fromStorage && JSON.stringify(user.toJSON()) === persistedUserJson;
+-        if (!fromStorage || unchanged) {
+-            return this.directlySetCurrentUser(user, 
+-            /* persistBeforeUpdatingState */ false, 
+-            /* skipPersistence */ unchanged);
+-        }
+-        // Update memory first so a failed write still leaves the user signed in.
+         await this.directlySetCurrentUser(user, 
+         /* persistBeforeUpdatingState */ false, 
+-        /* skipPersistence */ true);
+-        return this.directlyPersistUserIfSameUid(user);
++        /* skipPersistence */ persistedUserJson !== null);
++        _reloadWithoutSaving(user).then(() => this.queue(async () => {
++            if (JSON.stringify(user.toJSON()) !== persistedUserJson) {
++                await this.directlyPersistUserIfSameUid(user);
++            }
 +        }), e => {
 +            if (!_isUserInvalidated(e)) {
 +                return;
@@ -137,7 +161,7 @@ index 8ae782c..3cb12dd 100644
      }
      useDeviceLanguage() {
          this.languageCode = _getUserLanguage();
-@@ -10169,7 +10182,7 @@ async function _reauthenticateWithRedirect(user, provider, resolver) {
+@@ -10737,7 +10741,7 @@ async function _reauthenticateWithRedirect(user, provider, resolver) {
      // Allow the resolver to error before persisting the redirect user
      const resolverInternal = _withDefaultResolver(userInternal.auth, resolver);
      await _setPendingRedirectStatus(resolverInternal, userInternal.auth);
@@ -146,7 +170,7 @@ index 8ae782c..3cb12dd 100644
      return resolverInternal._openRedirect(userInternal.auth, provider, "reauthViaRedirect" /* AuthEventType.REAUTH_VIA_REDIRECT */, eventId);
  }
  /**
-@@ -10217,7 +10230,7 @@ async function _linkWithRedirect(user, provider, resolver) {
+@@ -10785,7 +10789,7 @@ async function _linkWithRedirect(user, provider, resolver) {
      const resolverInternal = _withDefaultResolver(userInternal.auth, resolver);
      await _assertLinkedStatus(false, userInternal, provider.providerId);
      await _setPendingRedirectStatus(resolverInternal, userInternal.auth);
@@ -155,7 +179,7 @@ index 8ae782c..3cb12dd 100644
      return resolverInternal._openRedirect(userInternal.auth, provider, "linkViaRedirect" /* AuthEventType.LINK_VIA_REDIRECT */, eventId);
  }
  /**
-@@ -10280,10 +10293,10 @@ async function _getRedirectResult(auth, resolverExtern, bypassAuthState = false)
+@@ -10848,10 +10852,10 @@ async function _getRedirectResult(auth, resolverExtern, bypassAuthState = false)
      }
      return result;
  }

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@firebase/storage/dist/index.browser.cjs.js b/node_modules/@firebase/storage/dist/index.browser.cjs.js
-index 241873f..653d864 100644
+index fc0741c..ea40dde 100644
 --- a/node_modules/@firebase/storage/dist/index.browser.cjs.js
 +++ b/node_modules/@firebase/storage/dist/index.browser.cjs.js
 @@ -2379,7 +2379,7 @@ class UploadTask {
@@ -12,7 +12,7 @@ index 241873f..653d864 100644
      _start() {
          if (this._state !== "running" /* InternalTaskState.RUNNING */) {
 diff --git a/node_modules/@firebase/storage/dist/index.cjs.js b/node_modules/@firebase/storage/dist/index.cjs.js
-index fa682bd..9c2e9d6 100644
+index 4bb7382..eac57f7 100644
 --- a/node_modules/@firebase/storage/dist/index.cjs.js
 +++ b/node_modules/@firebase/storage/dist/index.cjs.js
 @@ -2381,7 +2381,7 @@ class UploadTask {
@@ -25,7 +25,7 @@ index fa682bd..9c2e9d6 100644
      _start() {
          if (this._state !== "running" /* InternalTaskState.RUNNING */) {
 diff --git a/node_modules/@firebase/storage/dist/index.esm.js b/node_modules/@firebase/storage/dist/index.esm.js
-index ac5054f..92935cf 100644
+index b1721a4..dc1fc5a 100644
 --- a/node_modules/@firebase/storage/dist/index.esm.js
 +++ b/node_modules/@firebase/storage/dist/index.esm.js
 @@ -2377,7 +2377,7 @@ class UploadTask {
@@ -38,7 +38,7 @@ index ac5054f..92935cf 100644
      _start() {
          if (this._state !== "running" /* InternalTaskState.RUNNING */) {
 diff --git a/node_modules/@firebase/storage/dist/index.node.cjs.js b/node_modules/@firebase/storage/dist/index.node.cjs.js
-index 9fa3842..9a6649a 100644
+index a077b68..3b2529f 100644
 --- a/node_modules/@firebase/storage/dist/index.node.cjs.js
 +++ b/node_modules/@firebase/storage/dist/index.node.cjs.js
 @@ -2390,7 +2390,7 @@ class UploadTask {
@@ -51,7 +51,7 @@ index 9fa3842..9a6649a 100644
      _start() {
          if (this._state !== "running" /* InternalTaskState.RUNNING */) {
 diff --git a/node_modules/@firebase/storage/dist/node-esm/index.node.esm.js b/node_modules/@firebase/storage/dist/node-esm/index.node.esm.js
-index 26a3933..4ef7be0 100644
+index de4c762..cc131df 100644
 --- a/node_modules/@firebase/storage/dist/node-esm/index.node.esm.js
 +++ b/node_modules/@firebase/storage/dist/node-esm/index.node.esm.js
 @@ -2386,7 +2386,7 @@ class UploadTask {

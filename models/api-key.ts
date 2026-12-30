@@ -58,8 +58,7 @@ export interface ApiClient {
 
 /** Why a typed key name cannot be saved, as the key that says so. */
 export type KeyNameError =
-	| "automations.nameRequired"
-	| "automations.nameTooLong";
+	"automations.nameRequired" | "automations.nameTooLong";
 
 /**
  * Checked here rather than in the dialog, so that the callable and the form say
