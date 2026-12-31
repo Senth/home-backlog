@@ -3,7 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { FirebaseError } from "firebase/app";
 
-it.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
+it.each(["browser-cjs/index-Cqdw83_r.js", "esm/index-C5ZymWcx.js"])(
 	"passes the explicit resolver through reauthentication in %s",
 	(file) => {
 		const source = readFileSync(
@@ -53,7 +53,11 @@ it.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
 );
 
 function storedUser(uid = "stored-user") {
-	return { uid, _stopProactiveRefresh: jest.fn() };
+	return {
+		uid,
+		_stopProactiveRefresh: jest.fn(),
+		toJSON: jest.fn(() => ({ uid })),
+	};
 }
 
 type User = ReturnType<typeof storedUser>;
@@ -64,6 +68,8 @@ interface Auth {
 	persistenceManager: {
 		getCurrentUser: jest.Mock;
 		setCurrentUser: jest.Mock;
+		setCurrentUserIfSameUid: jest.Mock;
+		_consumeInitialUser: jest.Mock;
 		removeCurrentUser: jest.Mock;
 	};
 	beforeStateQueue: { runMiddleware: jest.Mock };
@@ -71,11 +77,14 @@ interface Auth {
 	idTokenSubscription: { next: jest.Mock };
 	queue: (action: () => Promise<void>) => Promise<void>;
 	_updateCurrentUser: (user: User | null) => Promise<void>;
-	reloadAndSetCurrentUserOrClear: (user: User) => Promise<void>;
+	reloadAndSetCurrentUserOrClear: (
+		user: User,
+		persistedUserJson?: string | null,
+	) => Promise<void>;
 	initializeCurrentUser: (resolver?: unknown) => Promise<void>;
 }
 
-describe.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
+describe.each(["browser-cjs/index-Cqdw83_r.js", "esm/index-C5ZymWcx.js"])(
 	"stored-session initialization in %s",
 	(file) => {
 		const source = readFileSync(
@@ -124,6 +133,10 @@ describe.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
 				persistenceManager: {
 					getCurrentUser: jest.fn(),
 					setCurrentUser: jest.fn().mockResolvedValue(undefined),
+					setCurrentUserIfSameUid: jest
+						.fn()
+						.mockResolvedValue({ persisted: true }),
+					_consumeInitialUser: jest.fn().mockReturnValue(null),
 					removeCurrentUser: jest.fn().mockResolvedValue(undefined),
 				},
 				beforeStateQueue: {
@@ -158,8 +171,41 @@ describe.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
 			await setImmediate();
 			expect(auth.persistenceManager.setCurrentUser.mock.calls).toEqual([
 				[user],
-				[user],
 			]);
+			expect(
+				auth.persistenceManager.setCurrentUserIfSameUid.mock.calls,
+			).toEqual([[user]]);
+		});
+
+		it.each([
+			["unchanged", { uid: "stored-user" }, 0],
+			["changed", { uid: "stored-user", displayName: "New name" }, 1],
+		])(
+			"writes a user read from storage back only when the reload changed it: %s",
+			async (_name, reloaded, writes) => {
+				auth.persistenceManager.getCurrentUser.mockResolvedValue(user);
+				await auth.queue(() => auth.initializeCurrentUser());
+				expect(auth.currentUser).toBe(user);
+				user.toJSON.mockReturnValue(reloaded);
+				resolveReload();
+				await setImmediate();
+				expect(auth.persistenceManager.setCurrentUser).not.toHaveBeenCalled();
+				expect(
+					auth.persistenceManager.setCurrentUserIfSameUid,
+				).toHaveBeenCalledTimes(writes);
+			},
+		);
+
+		it("signs out when another tab removed the stored user before the refresh is written", async () => {
+			await auth.queue(() => auth.reloadAndSetCurrentUserOrClear(user));
+			auth.persistenceManager.setCurrentUserIfSameUid.mockResolvedValueOnce({
+				persisted: false,
+				storedUser: null,
+			});
+			resolveReload();
+			await setImmediate();
+			expect(auth.currentUser).toBeNull();
+			expect(auth.authStateSubscription.next.mock.calls).toEqual([[null]]);
 		});
 
 		it.each([
@@ -217,6 +263,9 @@ describe.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
 				expect(auth.persistenceManager.setCurrentUser.mock.calls).toEqual([
 					[user],
 				]);
+				expect(
+					auth.persistenceManager.setCurrentUserIfSameUid,
+				).not.toHaveBeenCalled();
 				expect(auth.authStateSubscription.next.mock.calls).toEqual([[null]]);
 			},
 		);
@@ -247,7 +296,7 @@ describe.each(["browser-cjs/index-DOvdZQDO.js", "esm/index-CI-XZ6Oy.js"])(
 
 		it("keeps the validated user in memory when background persistence fails without detached rejection", async () => {
 			await auth.queue(() => auth.reloadAndSetCurrentUserOrClear(user));
-			auth.persistenceManager.setCurrentUser.mockRejectedValueOnce(
+			auth.persistenceManager.setCurrentUserIfSameUid.mockRejectedValueOnce(
 				new Error("storage unavailable"),
 			);
 			resolveReload();

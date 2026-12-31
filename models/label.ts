@@ -61,9 +61,7 @@ export const maxLabelTitleLength = 60;
 
 /** Why a typed label title cannot be saved, as the key that says so. */
 export type LabelTitleError =
-	| "labels.titleRequired"
-	| "labels.titleTaken"
-	| "labels.titleTooLong";
+	"labels.titleRequired" | "labels.titleTaken" | "labels.titleTooLong";
 
 /**
  * The one validation a label title has, checked here rather than in the dialog

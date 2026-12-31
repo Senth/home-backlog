@@ -64,11 +64,7 @@ export type CardCondition =
 	| { field: "notes" | "attachments" | "checklist"; is: boolean };
 
 export type SortField =
-	| "dueDate"
-	| "priority"
-	| "effort"
-	| "status"
-	| "completedAt";
+	"dueDate" | "priority" | "effort" | "status" | "completedAt";
 
 export interface CardSort {
 	field: SortField;
