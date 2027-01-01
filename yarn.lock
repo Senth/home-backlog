@@ -2781,18 +2781,10 @@
   resolved "https://registry.yarnpkg.com/@react-native/asset-utils/-/asset-utils-0.89.1.tgz#967944d43e74a372986bf735c13df8c0bc2daf08"
   integrity sha512-AVQuCCxXJm1Z1AflcggZG1AMEEeq/2tM+BMAQ+eodvoBtBpmx6e564cz6AyEwe7TJ+CNYjo0xY5bsMb11+70xw==
 
-"@react-native/assets-registry@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/assets-registry/-/assets-registry-0.88.1.tgz#51c651782ec59ccf112d7265879a2d9f0669a2ff"
-  integrity sha512-4P3YHVEVWY7hyE+fPuaTE3m6nlIPasMdC+KluY4JyFctGLf3Ff8ZKyy24rENteD8H/98tYEIEoHPtfP/73GB+A==
-
-"@react-native/babel-plugin-codegen@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/babel-plugin-codegen/-/babel-plugin-codegen-0.88.1.tgz#5af481086f4cc31f6f8dca7547f8aacd1a47d49d"
-  integrity sha512-2r7aeE3dXu3hawHNYHgazWQl9MJNjcnA/gxLApFK2gPMxBCLiQOHVUSaemDQz4mKPs5svulbhtDehxo6LzTzpQ==
-  dependencies:
-    "@babel/traverse" "^7.29.0"
-    "@react-native/codegen" "0.88.1"
+"@react-native/assets-registry@0.88.2":
+  version "0.88.2"
+  resolved "https://registry.yarnpkg.com/@react-native/assets-registry/-/assets-registry-0.88.2.tgz#bdb1f4716c4319dccdd8ca8cbd74055b4a29053d"
+  integrity sha512-8FHOqkgNq0PQI6VCI6qEqJ9wWvSHzsSf+DKiLNvaUzDaVWG0bTLAJDOdbDV3bjHgmcQa37lBVP9ZrQwmn9Q+rg==
 
 "@react-native/babel-plugin-codegen@0.88.2":
   version "0.88.2"
@@ -2802,10 +2794,10 @@
     "@babel/traverse" "^7.29.0"
     "@react-native/codegen" "0.88.2"
 
-"@react-native/babel-preset@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/babel-preset/-/babel-preset-0.88.1.tgz#66b86e968cbc066b52d1c9e82b2513db13be2ef9"
-  integrity sha512-tnacL6tECmtFyBf59tI1GuadSvpm/XCcRQ1vMkL3qoQECpgMVdCfhw79A6l7iZdKM78TcZ0xKV98kZlERydwCg==
+"@react-native/babel-preset@0.88.2":
+  version "0.88.2"
+  resolved "https://registry.yarnpkg.com/@react-native/babel-preset/-/babel-preset-0.88.2.tgz#3b3f318ee127927fabda660ab8bce9a953971e38"
+  integrity sha512-8U8aNrgK4xSZK+Ci4pJx9DYdfRUId0qTBchLUrsO5btKzkKQsisR2twDgxmP6j/DL5QtT21HlY4QtR6aQG8fSg==
   dependencies:
     "@babel/core" "^7.25.2"
     "@babel/plugin-proposal-export-default-from" "^7.24.7"
@@ -2836,23 +2828,10 @@
     "@babel/plugin-transform-runtime" "^7.24.7"
     "@babel/plugin-transform-typescript" "^7.25.2"
     "@babel/plugin-transform-unicode-regex" "^7.24.7"
-    "@react-native/babel-plugin-codegen" "0.88.1"
+    "@react-native/babel-plugin-codegen" "0.88.2"
     babel-plugin-transform-flow-enums "^0.0.2"
     flow-parser "0.327.0"
     react-refresh "^0.14.0"
-
-"@react-native/codegen@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/codegen/-/codegen-0.88.1.tgz#b7c0b5285a1f74cfbe9aea62c4f56124a52a42a3"
-  integrity sha512-URPgPhnsxqeQSLyTRVzhZZ8iNXtZdR1Jop6lqaQacymvl3byghXisNIRR1YyG6PbXUfzPan5Jmz/kPhUUsZ2Yw==
-  dependencies:
-    "@babel/core" "^7.25.2"
-    "@babel/parser" "^7.29.0"
-    flow-parser "0.327.0"
-    invariant "^2.2.4"
-    nullthrows "^1.1.1"
-    tinyglobby "^0.2.15"
-    yargs "^17.6.2"
 
 "@react-native/codegen@0.88.2":
   version "0.88.2"
@@ -2958,21 +2937,16 @@
   resolved "https://registry.yarnpkg.com/@react-native/gradle-plugin/-/gradle-plugin-0.89.1.tgz#ad4b8bdfce227b61ec1008e7eaa89f412a781fd1"
   integrity sha512-lU+TZ5h/nC292zg3xb9FxwSEGrO1n27d43nX/7mtM3fD9pNKBClDy2Pabedd5ZIaGSdBrtXaJGuub1WDXOOnPw==
 
-"@react-native/jest-preset@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/jest-preset/-/jest-preset-0.88.1.tgz#f8d730f3f727e3a47410784b115c9d08cd4eaed4"
-  integrity sha512-ue9L2ejEA+i176kz1uadJah75orz9YvP4L515yuAqqvjNNSwTRSkErUsdg0hS2QbDVTx+2C/D5gMUWCirLKT+w==
+"@react-native/jest-preset@0.88.2":
+  version "0.88.2"
+  resolved "https://registry.yarnpkg.com/@react-native/jest-preset/-/jest-preset-0.88.2.tgz#bd7512ac96e55b6923094a54b465f7732bf609e8"
+  integrity sha512-fzZuL4WK0HR2QMha3QRymHSSloCi9cjpulq0tVIb+Cq6S6MyHdIFX0DPk0ri9ULo3iAVgtWqC+C6Z35l5e5GDw==
   dependencies:
     "@jest/create-cache-key-function" "^29.7.0"
-    "@react-native/js-polyfills" "0.88.1"
+    "@react-native/js-polyfills" "0.88.2"
     babel-jest "^29.7.0"
     jest-environment-node "^29.7.0"
     regenerator-runtime "^0.13.2"
-
-"@react-native/js-polyfills@0.88.1":
-  version "0.88.1"
-  resolved "https://registry.yarnpkg.com/@react-native/js-polyfills/-/js-polyfills-0.88.1.tgz#09ea8abf48f281c522571cc4069b051ca8db8d78"
-  integrity sha512-B62O6zVMYW7kK8dxIuCwpdJ5RYcIvET6ItScm0sfsTibJs+llS0krUVSAOHnEUn3lbFMfw+o+sNdWREOAc6FfQ==
 
 "@react-native/js-polyfills@0.88.2":
   version "0.88.2"
@@ -3164,10 +3138,10 @@
   dependencies:
     "@types/react" "*"
 
-"@types/react@*", "@types/react@19.3.3":
-  version "19.3.3"
-  resolved "https://registry.yarnpkg.com/@types/react/-/react-19.3.3.tgz#eba04bdeb1862d66507c2b49ee23ab71d554cb04"
-  integrity sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==
+"@types/react@*", "@types/react@19.3.4":
+  version "19.3.4"
+  resolved "https://registry.yarnpkg.com/@types/react/-/react-19.3.4.tgz#882a2b342cabbe05d451dad63be6d55bce579c2f"
+  integrity sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==
   dependencies:
     csstype "^3.2.2"
 
@@ -6955,9 +6929,9 @@ react-native-drawer-layout@^4.2.12:
     use-latest-callback "^0.2.4"
 
 react-native-gesture-handler@~3.5.0:
-  version "3.5.1"
-  resolved "https://registry.yarnpkg.com/react-native-gesture-handler/-/react-native-gesture-handler-3.5.1.tgz#45644672176b31b2c6fd2ed2de4ecd80cce0dd97"
-  integrity sha512-2zkQx6LSoYX8Bvw/TM+E5VoCjrH6i7xaaZoK8lASinZy57JbGFf6UYNjwt/57crefvGoqwX5oXIZiHeZ4QlAqg==
+  version "3.5.2"
+  resolved "https://registry.yarnpkg.com/react-native-gesture-handler/-/react-native-gesture-handler-3.5.2.tgz#09cbd8a863acaba9a5b22744af235a1abaf5e042"
+  integrity sha512-+mwEQdtan708O+5ohbcqfy1oUM4QbVRbbD2nuXovqHJ2hA+9Dasxd/zX2Vhi2g/Bk4Bny3zpq1PqOcUxSIijSg==
   dependencies:
     "@types/react-test-renderer" "^19.1.0"
     invariant "^2.2.4"
@@ -6983,10 +6957,10 @@ react-native-paper@5.15.5:
     color "^3.1.2"
     use-latest-callback "^0.2.3"
 
-react-native-reanimated@4.8.0:
-  version "4.8.0"
-  resolved "https://registry.yarnpkg.com/react-native-reanimated/-/react-native-reanimated-4.8.0.tgz#ebffcb6e9c73d0d006846198161d12259f4dadfd"
-  integrity sha512-emcLwcnEl6Xwg2op8VPyONeZm75Y5FD2sPaOJtF7EbGn/IJVbas0Yq4VQRsl1tZgo9oI9qeqIkPzU9gAgAGQFQ==
+react-native-reanimated@4.8.1:
+  version "4.8.1"
+  resolved "https://registry.yarnpkg.com/react-native-reanimated/-/react-native-reanimated-4.8.1.tgz#cf4ad0da9235a07b673ba1d5239a730e3f5850e9"
+  integrity sha512-QIyIixleMgdbM7+ZuEUlh6YPmfkszFxJ5TN14jXVNoqI6U5tgdH2AirTldnaMvYO/DUTLoySSL7FYxuFAPqElA==
   dependencies:
     react-native-is-edge-to-edge "^1.3.1"
     semver "^7.7.3"
@@ -7034,10 +7008,10 @@ react-native-web@0.21.4:
     postcss-value-parser "^4.2.0"
     styleq "^0.1.3"
 
-react-native-worklets@0.14.1:
-  version "0.14.1"
-  resolved "https://registry.yarnpkg.com/react-native-worklets/-/react-native-worklets-0.14.1.tgz#d40573fe94cf84fd94de26591657c700a14a27a0"
-  integrity sha512-LWztB2nT5xjtQHRx9Kt1zNeqIf4NOcAAqn8PoAmMDdd3ynYS/r12PWUWtufA86F4hYCAru9FhpMYUslGqbUDCg==
+react-native-worklets@0.14.3:
+  version "0.14.3"
+  resolved "https://registry.yarnpkg.com/react-native-worklets/-/react-native-worklets-0.14.3.tgz#0a8a26c766bd1d907e98cfa9f89f70374d79bdb0"
+  integrity sha512-FrjmJlINHRkgJa9sDi3mm1tgEwTAbtQRdXdsBlZwtiDd4IQ97pB73oU9vFvUYXAGi1LP6wzhzjouneYejjRVDg==
   dependencies:
     "@babel/generator" "^7.27.1"
     "@babel/plugin-transform-arrow-functions" "^7.27.1"
@@ -7051,7 +7025,6 @@ react-native-worklets@0.14.1:
     "@babel/preset-typescript" "^7.28.5"
     "@babel/traverse" "^7.27.1"
     "@babel/types" "^7.27.1"
-    "@jridgewell/remapping" "^2.3.5"
     "@jridgewell/sourcemap-codec" "^1.5.5"
     "@jridgewell/trace-mapping" "^0.3.31"
     convert-source-map "^2.0.0"
